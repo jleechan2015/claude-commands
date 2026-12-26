@@ -103,6 +103,7 @@ def inspect_roles(args,stack):
                 raise RuntimeError("created surface cannot be uniquely rebound by new ref and UUID")
             saved[role] = {"ref": fresh[0]["ref"], "id": fresh[0]["id"]}
             save(state_path, state)
+            result["roles"][role] = {"status": "ready", "surfaces": [fresh[0]["ref"]]}
             result["created"].append({"role": role, "ref": fresh[0]["ref"], "id": fresh[0]["id"], "focus": False})
             surfaces = after_surfaces
         save(state_path, state)

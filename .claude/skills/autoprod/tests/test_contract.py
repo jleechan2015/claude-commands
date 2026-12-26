@@ -37,14 +37,20 @@ class Contract(unittest.TestCase):
             self.assertEqual(r.read(base/'forecast-0.json')['outcomes'],['one'])
             self.assertEqual(r.read(base/'forecast-1.json')['outcomes'],['two'])
 
-    def test_draft_and_transport_failure(self):
+    def test_hook_only_and_transport_failure(self):
         from unittest.mock import patch
-        with TemporaryDirectory() as tmp, patch.object(delivery,'lookup',return_value={'coordinator':'c'}):
+        with TemporaryDirectory() as tmp:
             base=Path(tmp)
-            c=dict(workspace='w',until=r.time.time()+90)
-            with patch.object(delivery,'cmd',return_value='>\nCodex\n> active draft') as cm:
-                self.assertEqual(delivery.steer(base,c,'Check proof'),'unverified composer')
-                self.assertEqual(cm.call_count,1)
-            with patch.object(delivery,'cmd',side_effect=['Codex\n>',r.sp.CalledProcessError(1,['cmux','send'])]):
-                self.assertIn('unverified',delivery.steer(base,c,'Check proof'))
+            endpoint=dict(surface="s", process="old", repo="assigned")
+            c=dict(endpoint=endpoint, until=r.time.time()+90, uuid="w")
+            for mismatch in ({"process":"new"},{"repo":"other"},{"surface":"new"}):
+                with patch.object(delivery,'endpoint',return_value=endpoint|mismatch), \
+                     patch.object(delivery,'cmd') as cm:
+                    self.assertEqual(delivery.steer(base,c,'Check proof'),'identity changed')
+                    cm.assert_not_called()
+            with patch.object(delivery,'endpoint',return_value=endpoint), \
+                 patch.object(delivery,'cmd',side_effect=TimeoutError) as cm:
+                self.assertEqual(delivery.steer(base,c,'Check proof'),'unverified')
                 self.assertEqual(delivery.steer(base,c,'Check proof'),'no send')
+                cm.assert_called_once()
+                self.assertEqual(cm.call_args.args[:3],('cmux','agent','message'))

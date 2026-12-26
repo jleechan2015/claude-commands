@@ -49,8 +49,21 @@ def verified_recovery(reg, rows, key):
             and reg.get("recommendation") is None and key == regression_fingerprint(reg, rows)):
         return False
     log = attempts(rows, key)
-    used = {ref for row in log for ref in
+    reconciled = any(r.get("event") == "repair_reconciled" and r.get("fingerprint") == key
+                     for r in rows)
+    if not reconciled:
+        return False
+    used = {ref for row in rows for ref in
             (row.get("current_evidence_ref"), row.get("reproduction_ref"))}
+    # Current report was appended last among audits. Evidence cannot be recycled across incidents.
+    audits = [x for x in rows if x.get("event") == "audit"]
+    for audit in audits[:-1]:
+        data = audit["report"]
+        for prior in data.get("regressions", [data.get("regression")]) or []:
+            if isinstance(prior, dict) and prior.get("journey_id") == reg["journey_id"]:
+                for ref in [prior.get("current_evidence_ref"), (prior.get("reproduction") or {}).get("evidence_ref")
+                            if isinstance(prior.get("reproduction"),dict) else None]:
+                    if isinstance(ref, str): used.add(ref)
     return bool(log and reg["current_evidence_ref"] not in used
                 and reg["reproduction"]["evidence_ref"] not in used)
 
@@ -70,13 +83,15 @@ def handle(reg, rows, emit, send):
         if attempts(rows, key) or reg.get("verdict") != "not_confirmed" or reg.get("recommendation"):
             return "insufficient evidence"
         return "no regression"
+    if any(r.get('event')=='repair_reconciled' and r.get('fingerprint')==key for r in rows):
+        return 'awaiting fresh verification'
     if not should_dispatch_fix(rows, key):
         return "existing incident"
     emit("harness_fix_intent", **fields)
     try:
         status = send(key)
     except Exception:
-        # An exception after typing is not evidence of a failed send.
+        # A transport exception does not prove non-delivery.
         status = "unverified"
     if status not in ("sent", "unverified", "failed"):
         status = "unverified"

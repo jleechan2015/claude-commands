@@ -8,7 +8,7 @@ Keep one integration writer and one writer for automatic harness recovery. Revie
 
 ## Running the provided adapter
 
-The optional CLI needs Python 3.10 or newer, a POSIX host with file locks, git, cmux, an authenticated Codex CLI, GNU timeout, and diskm with a mounted Scratch volume. Resource probes support macOS and Linux. Run it from the target checkout using the installed scripts directory. macOS uses a temporary user launchd job. Linux keeps the calling process in the foreground under the existing supervisor. If a prerequisite is missing, report which and keep the same protocol in the active team without claiming an unattended monitor.
+The optional CLI needs Python 3.10 or newer, a POSIX host with file locks, git, cmux with agent-message hooks, ps, lsof, an authenticated Codex CLI, GNU timeout, and diskm with a mounted Scratch volume. Resource probes support macOS and Linux. Run it from the target checkout using the installed scripts directory. macOS uses a temporary user launchd job. Linux keeps the calling process in the foreground under the existing supervisor. If a prerequisite is missing, report which and keep the same protocol in the active team without claiming an unattended monitor.
 
 For an authorized one-hour run, set WS and SF from the actual workspace and calling surface. Set RUN to a unique identifier. Inspect before using --ensure. The latter reuses verified roles and needs explicit, trusted --coordinator-command or --designer-command for each missing role. Use both title flags for custom titles. Keep the caller independent when assigning the designer. Recheck both roles and their repository after creation. Never build a command from the goal text.
 
@@ -18,7 +18,7 @@ python3 -B "$adapter/roles.py" inspect --workspace "$WS" --caller "$SF"
 python3 -B "$adapter/roles.py" inspect --workspace "$WS" --caller "$SF" --ensure
 ```
 
-Prepare a private directory under `~/.local/state/autoprod/$RUN` with mission.md, roadmap.md and forecast.json. Document authority, owners, original start and UTC end, verification procedures, baseline and current evidence for each protected journey, and exclusions. Supply START as the original Unix epoch in seconds. A running coordinator reads that mission instead of arming a second monitor. Use only the command that matches the current phase.
+Prepare a private directory under `~/.local/state/autoprod/$RUN` with mission.md, roadmap.md, journeys.json and forecast.json. Document authority, owners, original start and UTC end, verification procedures, baseline and current evidence for each protected journey, and exclusions. Supply START as the original Unix epoch in seconds. A running coordinator reads that mission instead of arming a second monitor. Use only the command that matches the current phase.
 
 ```bash
 python3 -B "$adapter/runtime.py" arm "$RUN" --workspace "$WS" --duration 1h --started "$START"
@@ -28,5 +28,7 @@ python3 -B "$adapter/runtime.py" smoke "$RUN"
 python3 -B "$adapter/runtime.py" resume "$RUN"
 python3 -B "$adapter/runtime.py" stop "$RUN"
 ```
+
+At arm time verify the coordinator's live foreground process and checkout. The adapter binds its process start time, terminal, title, repository, workspace and surface. Delivery uses only the agent inbox. No terminal keystrokes or focus changes are needed. A replaced process or different checkout needs fresh verified ownership before a new run. Preserve the current deadline and reconcile outstanding requests first. A hook queue receipt proves submission only. If the observer reports a stop, confirm actual operator withdrawal before using the stop command.
 
 Use preflight before promotion and smoke after the deployed journey check. A nonzero exit means unresolved evidence or a failed audit. Confirm the exact deployment separately. Resume only after verifying the previous monitor is gone. Check the original deadline, STOP file, immutable forecast snapshots and events.jsonl. A submitted job still needs a ready record and a scheduled wake. On a confirmed regression the coordinator receives a fixed command with the incident fingerprint. Match it to the intent and associated audit in this run. Record pickup, cause, canary, repaired revision and fresh proof. No delivery receipt establishes a fix.

@@ -40,30 +40,51 @@ def notify(base,c,body,alert=False):
 
 def active(base,c):return not (base/'STOP').exists() and time.time()<c['until']
 
+def endpoint(c):
+    """Pin the foreground process, session surface and repository. No terminal input."""
+    target=c['roles']['coordinator']['id']
+    workspace=roles.workspace_for(roles.tree(),c['workspace'])
+    if workspace['id']!=c['uuid']:raise ValueError('workspace changed')
+    link,=[s for p in workspace['panes'] for s in p['surfaces']
+           if s.get('type')=='terminal' and s.get('id')==target]
+    tty=link.get('tty','')
+    if not re.fullmatch(r'(?:tty[\w.-]+|pts/\d+)',tty):raise ValueError('unknown terminal')
+    processes=cmd('ps','-t',tty,'-o','pid=,tpgid=,lstart=,comm=').splitlines()
+    foreground,=[line.strip() for line in processes if len(line.split())>=8 and
+                 line.split()[0]==line.split()[1]]
+    pid=foreground.split()[0]
+    cwd,=[v[1:] for v in cmd('lsof','-a','-p',pid,'-d','cwd','-Fn').splitlines() if v.startswith('n')]
+    repo=cmd('git','-C',cwd,'rev-parse','--show-toplevel')
+    if os.path.realpath(repo)!=os.path.realpath(c['repo']):raise ValueError('repository changed')
+    status=json.loads(cmd('cmux','agent','messages','status',target,'--json'))
+    if status.get('id')!=target or status.get('receiving') is not True:
+        raise ValueError('coordinator hooks unavailable')
+    return dict(surface=target,tty=tty,process=foreground,repo=repo,title=link.get('title'))
+
 def steer(base,c,msg,*,repair=False):
     if not active(base,c):return 'no send'
     if repair:
         if not re.fullmatch(r'/harness --fix [a-f0-9]{64}',msg):
             raise ValueError('invalid repair request')
     elif not can_send(msg,history(base)):return 'no send'
-    ref=lookup(c)['coordinator']
-    def cm(verb,*args):return cmd('cmux',verb,'--workspace',c['workspace'],'--surface',ref,*args)
-    screen=cm('capture-pane','--scrollback','--lines','1500')
-    tail=screen[-800:]
-    prompts=re.findall(r'(?m)^[>›❯](.*)$',tail)
-    if not prompts or prompts[-1].strip() or 'alt+m' in tail or 'queued messages' in tail or not any(k in tail for k in ('Gemini','Codex','shortcuts')):
-        return 'unverified composer'
-    if lookup(c)['coordinator']!=ref or not active(base,c):return 'identity changed'
-    write_event(base,'sending',intent=msg)  # persist before typing: reconcile uncertainty on restart
     try:
-        cm('send','--',msg if repair else 'Autoprod: '+msg)
-        if not active(base,c) or lookup(c)['coordinator']!=ref:return 'unverified pending input' # the draft may be present
-        cm('send-key','enter')
-    except (sp.SubprocessError,OSError) as e:
-        return 'unverified '+type(e).__name__+' during '+str(getattr(e,'cmd',['','transport'])[1])
-    time.sleep(8)
-    echo=cm('capture-pane','--scrollback','--lines','1500')[-4000:]
-    return 'queued' if 'alt+m' in echo else 'echoed' if ''.join(msg.split()) in ''.join(echo.split()) else 'unverified'
+        bound=c.get('endpoint')
+        if not bound or endpoint(c)!=bound:return 'identity changed'
+    except (OSError,ValueError,KeyError,sp.SubprocessError):
+        return 'identity changed'
+    if not active(base,c):return 'no send'
+    write_event(base,'sending',intent=msg)
+    # Never inject keys. A queued message may still execute even after a client timeout.
+    target=bound['surface']
+    try:
+        receipt=json.loads(cmd('cmux','agent','message',target,'--json','--',msg))
+        if (receipt.get('recipient_surface_id')!=target or receipt.get('recipient_workspace_id')!=c['uuid']
+                or not receipt.get('id') or receipt.get('body')!=msg):return 'unverified'
+        state=receipt.get('state')
+        write_event(base,'hook_receipt',intent=msg,message_id=receipt['id'],state=state)
+        return 'sent' if state in ('queued','delivered','read') else 'unverified'
+    except (OSError,ValueError,sp.SubprocessError):
+        return 'unverified'
 
 def dispatch(base,c,slot,result):
     # Promotion and smoke can overlap a scheduled audit. Serialize the ledger transition.
@@ -74,13 +95,12 @@ def dispatch(base,c,slot,result):
 def apply_report(base,c,slot,result):
     write_event(base,'audit',slot=slot,report=result)
     if result.get('stop') is True:
-        (base/'STOP').touch()
-        return 'stop'
+        return 'stop reported'  # Only the operator stop path can revoke the run.
     if not active(base,c):return 'expired'
     def send(key):
         status=steer(base,c,'/harness --fix '+key,repair=True)
-        if status in ('queued','echoed'):return 'sent'
-        if status in ('no send','unverified composer','identity changed'):return 'failed'
+        if status=='sent':return 'sent'
+        if status in ('no send','identity changed'):return 'failed'
         return 'unverified'
     def emit(event,**fields):
         write_event(base,event,slot=slot,**fields)
@@ -93,6 +113,16 @@ def apply_report(base,c,slot,result):
     ids=[r.get('journey_id') for r in reports if isinstance(r,dict)]
     statuses=[]
     previous=history(base)
+    for row in previous:
+        if row.get('event')!='harness_fix_intent':continue
+        key=row['fingerprint']
+        if any(x.get('event')=='repair_reconciled' and x.get('fingerprint')==key for x in previous):continue
+        path=base/'reconciled'/(key+'.json')
+        if path.is_file() and not path.is_symlink():
+            receipt=roles.read(path)
+            if (receipt.get('fingerprint')==key and receipt.get('outcome') in ('completed','not_delivered')
+                    and isinstance(receipt.get('evidence'),str) and receipt['evidence'].strip()):
+                emit('repair_reconciled',**{k:receipt[k] for k in ('fingerprint','outcome','evidence')})
     closed={r['fingerprint'] for r in previous if r.get('event')=='regression_recovery_verified'}
     open_incidents={r['journey_id']: r['baseline_evidence_ref'] for r in previous
                     if r.get('event')=='harness_fix_intent' and r['fingerprint'] not in closed}

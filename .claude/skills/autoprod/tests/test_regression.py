@@ -47,7 +47,9 @@ class Regression(unittest.TestCase):
     def test_only_later_comparable_reproduction_can_record_recovery(self):
         initial = report()
         key = r.regression_fingerprint(initial, [])
-        rows = [{"event": "harness_fix_delivery", "fingerprint": key, "status": "sent"}]
+        rows = [{"event": "harness_fix_intent", "fingerprint":key},
+                {"event": "harness_fix_delivery", "fingerprint":key, "status":"sent"},
+                {"event": "repair_reconciled", "fingerprint":key}]
         recovered = report(
             verdict="not_confirmed",
             current_evidence_ref="current-green",

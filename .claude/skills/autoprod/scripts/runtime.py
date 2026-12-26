@@ -3,7 +3,7 @@
 import argparse, fcntl, json, os, re, runpy, subprocess as sp, sys, time
 from pathlib import Path
 import roles
-from delivery import active, dispatch, history, lookup, notify, utc, write_event
+from delivery import active, dispatch, endpoint, history, lookup, notify, utc, write_event
 from resources import admission, budget, cmd
 from roles import read, save
 
@@ -40,6 +40,13 @@ def freeze(base,slot):
     else:write_event(base,'missing_forecast',slot=slot)
 
 def check(base,c,slot):
+    # Obtain observations inside the same lock as the decision. A slow earlier
+    # verification can never arrive after a newer dispatch for this run.
+    with (base/'audit.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        return observe(base,c,slot)
+
+def observe(base,c,slot):
     refs=lookup(c)
     prompt=(here.parents[1]/'references/auditor.md').read_text()
     prompt+=f"\nRun directory {base}, UTC deadline {utc(c['until'])}, slot {slot}, workspace {c['workspace']}, IDs {refs}. Read run.json, mission.md, roadmap.md, journeys.json and its protected baselines, and events.jsonl including open incidents. Inspect current evidence and reproduce regressions independently."
@@ -49,10 +56,14 @@ def check(base,c,slot):
     # Run the observer inside the leased dispatcher. Only its final JSON leaves Scratch.
     shell='set -eu; timeout -k 10s "$1" codex exec --ephemeral --sandbox read-only -C "$PWD" -o "$OUTPUT_ROOT/result" - >/dev/null 2>"$OUTPUT_ROOT/diagnostic"; cat "$OUTPUT_ROOT/result"'
     p=sp.run(['diskm','run','--repo',c['repo'],'--purpose','autoprod-hour','--kind','build',
-              '--budget-bytes',str(budget),'--','bash','-c',shell,'_',str(seconds)],input=prompt,text=True,capture_output=True)
+              '--budget-bytes',str(budget),'--','bash','-c',shell,'_',str(seconds)],input=prompt,text=True,capture_output=True,timeout=seconds+35)
     if p.returncode:raise RuntimeError('leased observer exit '+str(p.returncode))
     rows=[json.loads(x) for x in p.stdout.splitlines() if x.startswith('{')]
-    result=next(x for x in rows if 'summary' in x)
+    reports=[x for x in rows if 'summary' in x]
+    if len(reports)!=1:
+        write_event(base,'conflicting_reports',slot=slot,count=len(reports))
+        raise ValueError('expected exactly one audit report')
+    result=reports[0]
     status=dispatch(base,c,slot,result)
     write_event(base,'delivery',slot=slot,status=status)
     notify(base,c,result['summary']+' · '+status,status!='clear')
@@ -63,15 +74,13 @@ def schedule(base,c,resume=False):
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     os.chdir(c['repo'])
     write_event(base,'ready',pid=os.getpid(),deadline=utc(c['until']))
-    if resume and active(base,c):
-        # One fresh audit on resume also covers the current hour.
-        slot=(int(time.time())-c['started'])//3600
-        boundary(base,c,'resume' if not needs_audit(history(base),slot) else slot)
     while active(base,c):
         now=int(time.time())
         slot=(now-c['started'])//3600
         due=c['started']+slot*3600
-        if slot>=0 and needs_audit(history(base),slot):
+        if resume or (slot>=0 and needs_audit(history(base),slot)):
+            if resume and not needs_audit(history(base),slot):slot='resume'
+            resume=False
             write_event(base,'claim',slot=slot)
             for attempt in range(3):
                 try:
@@ -125,7 +134,9 @@ def main(stack):
         c=dict(workspace=args.workspace,uuid=w['id'],roles=pair,repo=cmd('git','rev-parse','--show-toplevel'),
                started=start,until=end,original_started_at=utc(start),approved_for_started_at=utc(start),
                approved_until=utc(end),label='local.autoprod.'+w['id'].lower())
-        lookup(c);save(path,c)
+        lookup(c)
+        c['endpoint']=endpoint(c)
+        save(path,c)
     c=read(path)
     if args.action=='status':print(json.dumps([c,history(base)[-4:]]));return
     if args.action=='stop':(base/'STOP').touch();return
