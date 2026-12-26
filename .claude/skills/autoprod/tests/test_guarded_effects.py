@@ -17,7 +17,7 @@ class GuardedEffects(unittest.TestCase):
     events = fixture.Audit.events
 
     def _response(self,*items):
-        return json.dumps({"summary":"observed","stop":False,"regressions":items})
+        return json.dumps(fixture.reviewed_payload(self, items))
 
     def _check(self,payload,slot=2):
         from types import SimpleNamespace
@@ -34,13 +34,13 @@ class GuardedEffects(unittest.TestCase):
         with patch.object(delivery,"steer",return_value="sent"):
             self.audit(report(current_evidence_ref="new-red",reproduction={"result":"reproduced","evidence_ref":"check-red"}))
         self.reconcile()
-        green=fixture.green()|{"current_evidence_ref":"fresh-pass","reproduction":{"result":"not_reproduced","evidence_ref":"fresh-proof"}}
+        green=fixture.reviewed_payload(self,[fixture.green()|{"current_evidence_ref":"fresh-pass","reproduction":{"result":"not_reproduced","evidence_ref":"fresh-proof"}}])
         with patch.object(runtime,"source_revision",side_effect=["a"*40,"b"*40]):
-            with self.assertRaises(RuntimeError): self._check(self._response(green),2)
+            with self.assertRaises(RuntimeError): self._check(json.dumps(green),2)
         self.assertFalse(self.events("regression_recovery_verified"))
         with patch.object(runtime,"source_revision",return_value="a"*40):
-            self.assertNotEqual(self._check(self._response(green),3),"clear")
-            self.assertEqual(self.audit(fixture.green(),slot=4),"clear")
+            self.assertNotEqual(self._check(json.dumps(green),3),"clear")
+            self.assertEqual(self.audit(fixture.green()|{"current_evidence_ref":"new-current","reproduction":{"result":"not_reproduced","evidence_ref":"new-proof"}},slot=4),"clear")
 
     def test_replacing_second_journey_during_first_transport_blocks_and_stale_replay(self):
         runtime.save(self.base/"journeys.json",{"journey-a":"baseline-1","journey-b":"baseline-2"})

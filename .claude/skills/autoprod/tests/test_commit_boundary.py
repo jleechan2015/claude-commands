@@ -72,13 +72,15 @@ class CommitBoundary(unittest.TestCase):
                 self.reconcile()
                 green=self._green("current-"+change,"proof-"+change)
                 original=self.config["endpoint"]
+                notices=[]
                 def notify(*args,**kwargs):
+                    notices.append((args,kwargs))
                     if change=="inventory":
                         runtime.save(self.base/"journeys.json",{"journey-a":"replacement-baseline"})
                 patches=[patch.object(runtime,"notify",side_effect=notify),
                          patch.object(runtime.sp,"run",return_value=self._response(green))]
                 if change=="endpoint":
-                    patches.append(patch.object(runtime,"endpoint",side_effect=[original,original,original|{"surface":"changed"}]))
+                    patches.append(patch.object(runtime,"endpoint",side_effect=lambda _: original|{"surface":"changed"} if notices else original))
                 with ExitStack() as stack:
                     for item in patches: stack.enter_context(item)
                     with self.assertRaises(RuntimeError):
@@ -86,6 +88,7 @@ class CommitBoundary(unittest.TestCase):
                             runtime.check(self.base,self.config,5)
                 self.assertFalse(self.events("regression_recovery_verified"))
                 self.assertFalse(any(e.get("status")=="clear" for e in self.events("delivery")))
+                self.assertEqual(len(notices),1)
 
     def test_stop_during_notify_returns_expired_without_closing_recovery(self):
         self._open_incident()

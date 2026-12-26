@@ -6,7 +6,8 @@ from unittest.mock import patch
 
 import test_audit as fixture
 import runtime
-from test_regression import review
+import delivery
+from test_regression import review, report
 
 HEAD = "a" * 40
 OTHER = "c" * 40
@@ -36,6 +37,62 @@ class Integration(unittest.TestCase):
         with patch.object(runtime, "lookup", return_value={}), patch.object(runtime, "notify"), \
              patch.object(runtime.sp, "run", return_value=response):
             return runtime.check(self.base, self.config, slot)
+
+    def test_interrupted_boundary_invalidates_old_decision(self):
+        self.assertEqual(self.check("plan", DIRECT), "clear")
+        landed = dict(FAST, landed=HEAD)
+        for stage, target, after in (("plan", DIRECT, "preflight"), ("preflight", FAST, "landed"), ("landed", landed, "smoke")):
+            for failure in ("admission", "endpoint", "observer"):
+                with self.subTest(stage=stage, failure=failure):
+                    self.assertEqual(self.check("plan", DIRECT), "clear")
+                    if stage != "plan":
+                        self.assertEqual(self.check("preflight", FAST), "clear")
+                    if stage == "landed":
+                        self.assertEqual(self.check(stage, target), "clear")
+                    with patch.object(runtime, "admission", return_value=failure!="admission"), \
+                         patch.object(runtime, "endpoint", return_value={} if failure=="endpoint" else self.config["endpoint"]), \
+                         patch.object(runtime, "lookup", return_value={}), \
+                         patch.object(runtime.sp, "run", side_effect=TimeoutError), \
+                         self.assertRaises((RuntimeError, TimeoutError)):
+                        runtime.boundary(self.base, self.config, stage)
+                    self.assertNotEqual(self.check(after, FAST if stage=="plan" else landed), "clear")
+
+    def test_failed_landing_and_smoke_cannot_commit_recovery(self):
+        for step in ("landed", "smoke"):
+            with self.subTest(step=step):
+                self.setUp()
+                landed = dict(FAST, landed=HEAD)
+                self.assertEqual(self.check("plan", DIRECT), "clear")
+                self.assertEqual(self.check("preflight", FAST), "clear")
+                if step=="smoke":
+                    self.assertEqual(self.check("landed", landed), "clear")
+                with patch.object(delivery, "steer", return_value="sent"):
+                    fixture.Audit.audit(self, report())
+                fixture.Audit.reconcile(self)
+                self.assertNotEqual(self.check(step, dict(landed,landed=OTHER)), "clear")
+                self.assertFalse(self.events("regression_recovery_verified"))
+                self.assertEqual(self.check(step, landed), "clear")
+
+    def test_rejected_observation_cannot_be_reused(self):
+        self.assertEqual(self.check("plan", DIRECT), "clear")
+        proof = dict(DIRECT, candidate=HEAD, verdict="pass", ref="same-audit")
+        self.assertNotEqual(self.check("preflight", FAST, integration=proof, stop=True), "clear")
+        self.assertNotEqual(self.check("preflight", FAST, integration=proof), "clear")
+        self.assertEqual(self.check("preflight", FAST), "clear")
+
+    def test_conflicting_target_keeps_repair_pending(self):
+        self.assertEqual(self.check("plan", DIRECT), "clear")
+        with patch.object(delivery, "steer", return_value="sent") as send:
+            fixture.Audit.audit(self, report())
+            fixture.Audit.reconcile(self)
+            conflict = dict(DIRECT, candidate=OTHER, verdict="pass", ref="wrong-candidate")
+            self.assertNotEqual(self.check("preflight", FAST, integration=conflict), "clear")
+            self.assertFalse(self.events("regression_recovery_verified"))
+            fixture.Audit.audit(self,report(current_evidence_ref="still-broken",
+                reproduction=dict(result="reproduced",evidence_ref="still-broken-replay")))
+            self.assertEqual(send.call_count, 1)
+            self.assertEqual(self.check("preflight", FAST), "clear")
+            self.assertEqual(len(self.events("regression_recovery_verified")), 1)
 
     def test_unplanned_changes_and_silent_auditor_do_not_clear(self):
         self.assertNotEqual(self.check("preflight", READY), "clear")

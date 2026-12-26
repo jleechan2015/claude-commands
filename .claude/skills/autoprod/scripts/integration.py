@@ -1,7 +1,7 @@
 """Check separate policy, readiness and authority receipts at each delivery step."""
 import re
 
-from regression import REVIEWS, distinct
+from regression import REVIEWS, distinct, fresh
 
 STEPS = ("plan", "preflight", "landed", "smoke")
 SCOPE = ("base", "route", "requires_human", "policy_ref", "scope_ref")
@@ -14,7 +14,7 @@ def revision(value):
 def previous(rows, step):
     """A newer failed or interrupted check supersedes the previous decision."""
     for row in reversed(rows):
-        if row.get("slot") not in STEPS[:STEPS.index(step)+1] or row["event"] not in ("audit","batch","rejected"):
+        if row.get("slot") not in STEPS[:STEPS.index(step)+1] or row["event"] not in ("boundary_started","audit","batch","rejected"):
             continue
         if row["slot"] == step and row.get("status") == "clear":
             return row["target"]["deployment"]
@@ -37,8 +37,7 @@ def problem(batch, rows, reviewed):
             or any(proof.get(k) != target.get(k) for k in (*SCOPE, "candidate", "landed"))):
         return "policy, scope or revision mismatch"
     refs = [target.get("policy_ref"), target.get("scope_ref"), proof.get("ref")]
-    if not distinct(refs) or any(r["event"] == "audit" and isinstance(p := r.get("report", {}).get("integration"), dict)
-                                and p.get("ref") == proof["ref"] for r in rows):
+    if not distinct(refs) or not fresh(proof, rows):
         return "missing or reused integration evidence"
     if step == "plan":
         return None

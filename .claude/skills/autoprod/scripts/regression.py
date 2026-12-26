@@ -35,19 +35,27 @@ def attempts(rows, key):
             and r.get("event") in ("harness_fix_delivery", "harness_fix_intent", "repair_reconciled")]
 
 
+def accepted(rows, key):
+    """A durable inbox acknowledgement survives interruption before delivery logging."""
+    return any((r.get("event") == "hook_receipt" and r.get("intent") == "/harness --fix " + key
+                and r.get("state") in ("queued", "delivered", "read"))
+               or (r.get("event") == "harness_fix_delivery" and r.get("fingerprint") == key
+                   and r.get("status") == "sent") for r in rows)
+
+
 def should_dispatch_fix(rows, key):
     log = attempts(rows, key)
     count = sum(r["event"] == "harness_fix_intent" for r in log)
     if not log:
         return True
-    return count < 3 and (log[-1].get("status") == "failed"
+    return not accepted(rows, key) and count < 3 and (log[-1].get("status") == "failed"
                           or log[-1].get("outcome") == "not_delivered")
 
 
 # Operator contract: require both design reviews and proof of the whole failure pattern.
 REVIEWS = ("proposal_ponytail", "proposal_cs", "final_ponytail", "final_cs")
 PATTERN = ("related_red_ref", "related_green_ref", "control_ref", "protected_ref")
-OBSERVATIONS = ("current_evidence_ref", "evidence_ref", *PATTERN)
+OBSERVATIONS = ("current_evidence_ref", "evidence_ref", "ref", *PATTERN)
 
 
 def distinct(values):
@@ -82,6 +90,8 @@ def references(items):
 def fresh(reg, rows):
     current = set(references([reg]))
     for row in rows:
+        if row.get("event") == "repair_reconciled" and row.get("evidence") in current:
+            return False
         if row.get("event") == "audit":
             if current.intersection(references(row.get("report",{}))):
                 return False
@@ -102,7 +112,7 @@ def verified_recovery(reg, rows, key):
     refs = [proof.get(k) for k in PATTERN]
     return (distinct(refs + [reg["baseline_evidence_ref"],reg["current_evidence_ref"],
                              reg["reproduction"]["evidence_ref"]])
-            and not any(row.get("evidence") in refs for row in log) and fresh(reg, rows))
+            and fresh(reg, rows))
 
 
 def handle(reg, rows, emit, send, run="", *, review_ok=False):

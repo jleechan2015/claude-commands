@@ -45,12 +45,14 @@ def freeze(base,slot):
 def check_endpoint(c):
     if endpoint(c)!=c['endpoint']:raise RuntimeError('coordinator changed')
 
-def check(base,c,slot):
+def check(base,c,slot,*,admit=False):
     # Obtain observations inside the same lock as the decision. A slow earlier
     # verification can never arrive after a newer dispatch for this run.
     with (base/'audit.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
+        if slot in STEPS:write_event(base,'boundary_started',slot=slot)
         if not active(base,c):return 'expired'
+        if admit and not admission():raise RuntimeError('resource floor')
         with roles.ownership(base,c) as epoch:
             check_endpoint(c)
             snapshot=binding(base,c,source_revision)
@@ -75,7 +77,7 @@ def observe(base,c,slot,epoch):
     # Run the observer inside the leased dispatcher. Only its final JSON leaves Scratch.
     shell='set -eu; timeout -k 10s "$1" codex exec --ephemeral --sandbox read-only -C "$PWD" -o "$OUTPUT_ROOT/result" - >/dev/null 2>"$OUTPUT_ROOT/diagnostic"; cat "$OUTPUT_ROOT/result"'
     p=sp.run(['diskm','run','--repo',c['repo'],'--purpose','autoprod-hour','--kind','build',
-              '--budget-bytes',str(budget),'--','bash','-c',shell,'_',str(seconds)],input=prompt,text=True,capture_output=True,timeout=seconds+35)
+              '--budget-bytes',str(budget),'--','bash','-c',shell,'_',str(seconds)],input=prompt,text=True,capture_output=True,timeout=seconds+35,cwd=c['repo'])
     with verified(base,c,slot,p,initial,epoch,lambda _:c['before_effect']()) as result:
         def finish(status):
             # Notification announces a pending check, never pre-authorizes a release.
@@ -100,6 +102,7 @@ def schedule(base,c,resume=False):
         slot=(now-c['started'])//3600
         due=c['started']+slot*3600
         if resume or (slot>=0 and needs_audit(history(base),slot)):
+            prior=len(history(base))
             if resume and not needs_audit(history(base),slot):slot='resume'
             resume=False
             write_event(base,'claim',slot=slot)
@@ -107,11 +110,12 @@ def schedule(base,c,resume=False):
                 try:
                     if not active(base,c):break
                     if not admission():raise RuntimeError('resource floor')
-                    check(base,c,slot)
+                    if check(base,c,slot)=='expired':
+                        write_event(base,'incomplete',slot=slot,reason='expired')
                     break
                 except Exception as exc:
                     write_event(base,'error',slot=slot,reason=type(exc).__name__,attempt=attempt+1)
-                    if attempt==2 or any(x.get('event')=='audit' and x.get('slot')==slot for x in history(base)):
+                    if attempt==2 or any(x.get('event')=='audit' and x.get('slot')==slot for x in history(base)[prior:]):
                         notify(base,c,'Audit or delivery incomplete. Inspect '+str(base),True)
                         break
                     time.sleep(20*(attempt+1))
@@ -127,8 +131,7 @@ def schedule(base,c,resume=False):
             os.execl('/bin/launchctl','launchctl','remove',c['label'])
 
 def boundary(base,c,kind):
-    if not active(base,c) or not admission():raise RuntimeError('stopped, expired or resource floor')
-    return check(base,c,kind)
+    return check(base,c,kind,admit=True)
 
 def main(stack):
     p=argparse.ArgumentParser()
@@ -155,14 +158,13 @@ def main(stack):
         c=dict(workspace=args.workspace,uuid=w['id'],roles=pair,repo=cmd('git','rev-parse','--show-toplevel'),
                started=start,until=end,original_started_at=utc(start),approved_for_started_at=utc(start),
                approved_until=utc(end),label='local.autoprod.'+w['id'].lower())
-        lookup(c)
+        if 'designer' not in lookup(c):raise RuntimeError('missing designer')
         c['endpoint']=endpoint(c)
         save(path,c)
     c=read(path)
     if args.action=='status':print(json.dumps([c,history(base)[-4:]]));return
     if args.action=='stop':(base/'STOP').touch();return
     if args.action in STEPS:
-        os.chdir(c['repo'])
         status=boundary(base,c,args.action)
         if not active(base,c):status='expired'
         print(status)

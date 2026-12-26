@@ -49,7 +49,7 @@ class Lifecycle(fixture.unittest.TestCase):
         def complete_while_reading(*args,**kwargs):
             self.reconcile()
             return SimpleNamespace(returncode=0,stdout=json.dumps(
-                dict(summary="pass",stop=False,regressions=[fixture.green()])))
+                fixture.reviewed_payload(self,[fixture.green()])))
         with patch.object(runtime,"lookup",return_value={}),patch.object(runtime,"notify"), \
              patch.object(runtime.sp,"run",side_effect=complete_while_reading):
             self.assertIn("pending",runtime.check(self.base,self.config,2))

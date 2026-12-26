@@ -60,7 +60,7 @@ class RolesTest(unittest.TestCase):
         calls=[]
         def run(args, **kwargs):
             calls.append(args)
-            return type("P", (), {"returncode":0,"stdout":"created","stderr":""})()
+            return type("P", (), {"returncode":0,"stdout":"OK uuid-surface:new","stderr":""})()
         with tempfile.TemporaryDirectory() as td, patch.object(roles.Path, "home", return_value=Path(td)), patch.object(roles, "tree", side_effect=[current, current, after, after]), patch.object(roles.subprocess, "run", side_effect=run):
             code, out, _ = self.run_main(["--workspace", "workspace:x", "--caller", "surface:d", "--ensure", "--coordinator-title", "any new title", "--coordinator-command", "trusted"])
             self.assertEqual(code, 0)
@@ -73,13 +73,29 @@ class RolesTest(unittest.TestCase):
             self.assertEqual(json.loads(out)["status"], "ready")
             self.assertEqual(len(calls), 1)
 
+    def test_unrelated_new_terminal_cannot_replace_creation_receipt(self):
+        current=tree([surface("surface:c","custom coord")])
+        after=tree([surface("surface:c","custom coord"),surface("surface:other","random")])
+        with patch.object(roles,"tree",side_effect=[current,current,after]), \
+             patch.object(roles.subprocess,"run",return_value=type("P",(),{"returncode":0,"stdout":"OK uuid-surface:new"})):
+            with self.assertRaises(RuntimeError):
+                self.run_main(["--workspace","workspace:x","--ensure","--coordinator-title","custom coord","--designer-command","trusted"])
+
+    def test_missing_designer_does_not_hide_coordinator_during_resume(self):
+        import delivery
+        state=tree([surface("coord","project coord")])
+        c=dict(workspace="workspace:x",uuid="uuid-w",
+               roles=dict(coordinator=dict(id="uuid-coord"),designer=dict(id="missing")))
+        with patch.object(delivery.roles,"tree",return_value=state):
+            self.assertEqual(delivery.lookup(c),{"coordinator":"coord"})
+
     def test_missing_designer_creation(self):
         current=tree([surface("surface:c", "custom coord")])
         after=tree([surface("surface:c", "custom coord"), surface("surface:new", "untitled")])
         calls=[]
         def run(args, **kwargs):
             calls.append(args)
-            return type("P", (), {"returncode":0,"stdout":"created","stderr":""})()
+            return type("P", (), {"returncode":0,"stdout":"OK uuid-surface:new","stderr":""})()
         with tempfile.TemporaryDirectory() as td, patch.object(roles.Path, "home", return_value=Path(td)), patch.object(roles, "tree", side_effect=[current,current,after]), patch.object(roles.subprocess,"run",side_effect=run):
             code,out,_=self.run_main(["--workspace","workspace:x","--ensure","--coordinator-title","custom coord","--designer-command","trusted"])
         self.assertEqual(code,0); payload=json.loads(out)

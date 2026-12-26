@@ -21,7 +21,7 @@ def lookup(c):
     w=roles.workspace_for(roles.tree(),c['workspace'])
     if w['id']!=c['uuid']:raise ValueError('workspace identity changed')
     live={s['id']:s for p in w['panes'] for s in p['surfaces'] if s['type']=='terminal'}
-    return {k:live[v['id']]['ref'] for k,v in c['roles'].items()}
+    return {k:live[v['id']]['ref'] for k,v in c['roles'].items() if k!='designer' or v['id'] in live}
 
 def notify(base,c,body,alert=False):
     try:
@@ -105,10 +105,10 @@ def reconcile(base):
         if not isinstance(receipt,dict):continue
         attempt=latest[key]['attempt']
         if type(receipt.get('attempt'))!=int or receipt['attempt']!=attempt:continue
-        if receipt.get('outcome')=='not_delivered' and log[-1].get('status')=='sent':continue
+        if receipt.get('outcome')=='not_delivered' and regression.accepted(rows,key):continue
         proof=receipt.get('evidence')
         if (receipt.get('fingerprint')==key and receipt.get('outcome') in ('completed','not_delivered')
-                and isinstance(proof,str) and proof.strip() and not any(r.get('evidence')==proof for r in log)):
+                and regression.distinct([proof]) and regression.fresh({'ref':proof},rows)):
             write_event(base,'repair_reconciled',fingerprint=key,attempt=attempt,outcome=receipt['outcome'],evidence=proof)
             if (attempt==3 and receipt['outcome']=='not_delivered'
                     and not any(r.get('event')=='harness_fix_blocked' and r.get('fingerprint')==key for r in rows)):
@@ -168,6 +168,7 @@ def apply_batch(base,c,batch,replay=False,finish=None):
     slot=batch['slot']
     statuses,staged=[],[]
     reviewed=regression.reviewed(result,batch.get("target"))
+    problem=integration.problem(batch,history(base),reviewed)
     run=[str(base.resolve()), c.get('uuid'), c.get('started'), c.get('endpoint')]
     def emit(event,**fields):
         row=dict(event=event,slot=slot,batch=batch['batch'],**fields)
@@ -182,8 +183,8 @@ def apply_batch(base,c,batch,replay=False,finish=None):
             if any(x.get('batch')==batch['batch'] and x.get('journey_id')==report['journey_id']
                    and x.get('event')=='harness_fix_intent' for x in history(base)):continue
         statuses.append(regression.handle(report,history(base),emit,
-                         lambda key:send_repair(base,c,key),run,review_ok=reviewed))
-    status=integration.problem(batch,history(base),reviewed) or 'clear'
+                         lambda key:send_repair(base,c,key),run,review_ok=reviewed and not problem))
+    status=problem or 'clear'
     if pending(history(base)+staged):status='pending repair: '+', '.join(statuses)
     elif not all(x in ('no regression','recovery verified') for x in statuses):status='insufficient evidence'
     elif not replay and status=='clear' and result.get('steer'):

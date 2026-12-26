@@ -110,7 +110,7 @@ def inspect_roles(args,stack):
             current = workspace_for(tree(), args.workspace)
             if current.get("id") != w.get("id"):
                 raise ValueError("workspace identity changed")
-            p = subprocess.run(["cmux", "new-surface", "--type", "terminal", "--workspace", args.workspace, "--working-directory", str(Path.cwd()), "--command", commands[role], "--focus", "false"], capture_output=True, text=True, timeout=15)
+            p = subprocess.run(["cmux", "new-surface", "--id-format", "uuids", "--type", "terminal", "--workspace", args.workspace, "--working-directory", str(Path.cwd()), "--command", commands[role], "--focus", "false"], capture_output=True, text=True, timeout=15)
             if p.returncode:
                 raise RuntimeError(p.stderr.strip() or "cmux new-surface failed")
             after = workspace_for(tree(), args.workspace)
@@ -119,7 +119,7 @@ def inspect_roles(args,stack):
             after_surfaces = [s for pane in after.get("panes", []) for s in pane.get("surfaces", []) if s.get("type") == "terminal"]
             before_ids = {s.get("id") for pane in current["panes"] for s in pane.get("surfaces",[])}
             fresh = [s for s in after_surfaces if s.get("id") not in before_ids and s.get("id") and s.get("ref")]
-            if len(fresh) != 1:
+            if len(fresh) != 1 or fresh[0]["id"] not in p.stdout.split():
                 raise RuntimeError("created surface cannot be uniquely rebound by new ref and UUID")
             saved[role] = {"ref": fresh[0]["ref"], "id": fresh[0]["id"]}
             save(state_path, state)
