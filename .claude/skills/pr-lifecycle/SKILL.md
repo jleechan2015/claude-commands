@@ -11,7 +11,9 @@ This is the self-contained generic lifecycle contract. [PR Workflow Manager](../
 
 ## Codex review dispatch
 
-Before selecting a review route, apply [the Codex review dispatch policy](review-routing.md#codex-review-dispatch) when the originating PR driver is Codex, including its delegated runtimes. Codex defaults to at most six review rounds per PR; each round must account for its applicable seats across stages, and its explicit assignment ceiling does not waive a required independent gate. The policy limits automatic dispatch, not evidence collection or self-review, and does not replace the shared-default or repository rules for each seat's scope, quorum, evidence, or qualifications. Claude and agy keep the existing routes.
+For `/pr` workflow review dispatch across drivers, **prefer cloud reviewers over local CLI reviewers**: the standard capacity pool is **3 Dots**, **3 Gemini assistant agents** via **Gemini Agent** (`https://gemini.google.com/agent`, NOT plain Gemini chat; e.g., configured slots `G1`/`u0`, `G2`/`u2`, `G3`/`u4`), and **Instinct** (7 routes total). `/wa` (`/web-advice`) is removed from `/pr` workflow routing and defaults (the standalone `web-advice` skill remains separate).
+
+Before selecting a review route, apply [the Codex review dispatch policy](review-routing.md#codex-review-dispatch) when the originating PR driver is Codex, including its delegated runtimes. All `/pr` review workflows default to at most **6 review rounds per PR**, extendable by explicit request in **blocks of 6 each time** (for example, 6 → 12 → 18); **at 12 total review rounds, require running `/harness`** ([harness-engineering](../harness-engineering/SKILL.md)) to diagnose why the PR is taking so long and whether mistake patterns are failing to be fixed or generalized. Each round must account for its applicable seats across stages, and an explicit assignment ceiling does not waive a required independent gate. The policy limits automatic dispatch, not evidence collection or self-review, and does not replace the shared-default or repository rules for each seat's scope, quorum, evidence, or qualifications.
 
 Before a candidate's first review dispatch, apply the access-smoke rule in [advice's candidate checks](../advice/reviewer-selection.md#candidate-checks-fan-out-and-fallback). The same rule applies to each driver and selected seat across PR workflows and stage driving.
 
@@ -109,7 +111,7 @@ Undrafting starts `/ready`; it does not establish readiness. Invoke `ready` for 
 
 ## Retained review integrations
 
-Resolve and read `../advice/SKILL.md` or `../web-advice/SKILL.md`. If absent, report `UNAVAILABLE` and keep dependent gates open; never invent a replacement runner or self-certify approvals.
+Resolve and read `../advice/SKILL.md`. If absent, report `UNAVAILABLE` and keep dependent gates open; never invent a replacement runner or self-certify approvals. (`/wa` / `/web-advice` is removed from `/pr` workflow routing; the standalone `web-advice` skill remains separate.)
 
 ## Default PR route — `/prw`
 
@@ -119,13 +121,13 @@ Unqualified `/pr`, `/prw`, and `/pr-workflow` drive through the current `FINAL_R
 
 Explore → outcome spec → TDD (failing test first) → unit/integration tests → correctness review → targeted fixes. Collect expensive evidence only after code stabilizes.
 
-**Step 0 — pre-coding preflight.** Before writing any code, confirm that the PR can later be reviewed, run, and proved. Check all three items up front:
+**Step 0 — pre-coding preflight.** Before writing any code, confirm that the PR can later be reviewed, run, and proved:
 
-1. **Two independent AI reviewers.** Confirm access to at least two independent AI review channels or models: each must be reachable, authenticated, and not quota-exhausted. Record which two reviewers (or fallback reviewers) are live.
-2. **Runtime, server, and evidence-gathering permissions.** Confirm every required runtime, server, and evidence permission: the local or remote dev/preview server can boot and is reachable; non-production test-account, database, or emulator access works (use self-serve disposable development or staging accounts where applicable); the authorized capture host or runner is accessible (browser/Playwright, game engine, or iOS simulator, whichever the proof needs); and git/artifact write permissions allow the needed pushes, such as private evidence bundles. If the change itself creates the server or service and no runnable version exists yet, check the underlying host, runtime, and permissions needed to start it instead, and start and smoke-test the new service once it exists.
-3. **Proof-capture smoke test.** On any PR that will need visual, UI, or runtime proof, run a quick health and reachability smoke test of the proof-capture environment: launch the browser or Playwright runner, render a frame in the game engine, or complete a non-production test sign-in, whichever the planned proof uses, and confirm a sample capture is produced and readable.
+1. **Two independent AI reviewers** (one where the [non-production one-reviewer rule](review-routing.md#review-obligations-by-changed-claim-and-risk) applies), each reachable, authenticated and not quota-exhausted.
+2. **Runtime, server, and evidence-gathering permissions**, including test-account/data access, the capture host and git/artifact writes. If the change itself creates the server or service, check the host, runtime and permissions needed to start it, then smoke-test it once it exists.
+3. **Proof-capture smoke test** on any PR that will need visual, UI, or runtime proof: a sample capture is produced and readable.
 
-If any check fails (a reviewer is down or quota-exhausted, a runtime/server/evidence permission is missing, or the capture host is down, overloaded, or degraded), fix or reroute it (for example to a fallback reviewer or another authorized account or capture host) **before coding**, so green PRs never pile up unreviewed or unprovable. Record the preflight receipt (reviewers live, permissions confirmed, capture smoke result, and any reroute) in the execution record. Authority: the operator's 2026-12-18 instructions to smoke-test proof capture first and to verify two AI reviewers plus all runtime, server, and evidence permissions before coding. This preflight checks that review, runtime, and capture can work; full reviews and evidence are still collected after code stabilizes. Procedure, receipt format, and the failure/reroute playbook: [preflight](../preflight/SKILL.md); run a repo-specific preflight checklist afterward when the repository or an installed plugin provides one.
+If any check fails, fix or reroute it **before coding**, and record the preflight receipt in the execution record. Authority: the operator's 2026-12-18 instructions to smoke-test proof capture first and to verify two AI reviewers plus all runtime, server, and evidence permissions before coding. Full reviews and evidence are still collected after code stabilizes. Procedure, receipt format, and the failure/reroute playbook: [preflight](../preflight/SKILL.md); run a repo-specific preflight checklist afterward when the repository or an installed plugin provides one.
 
 ## Merge authorization
 
