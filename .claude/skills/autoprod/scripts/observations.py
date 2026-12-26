@@ -4,12 +4,18 @@ import json
 import roles
 from delivery import registry, write_event
 
+def objects(text,hook):
+    decoder=json.JSONDecoder(object_pairs_hook=hook)
+    rest=text.lstrip()
+    while rest:
+        data,end=decoder.raw_decode(rest)
+        yield data
+        rest=rest[end:].lstrip()
+
+
 def parse_reply(text):
-    # The lease may emit lifecycle records around the single observer answer.
     replies=[]
-    for line in text.splitlines():
-        if not line.strip():continue
-        data=json.loads(line,object_pairs_hook=roles.unique_values)
+    for data in objects(text, roles.unique_values):
         if not isinstance(data,dict):raise ValueError('invalid observer output')
         if data.get('event') in ('admitted','finished') and 'regressions' not in data and 'summary' not in data:
             continue
@@ -44,7 +50,12 @@ def verified(base,c,slot,response,initial,epoch,check_endpoint):
             refs=[]
             def collect(pairs):
                 refs.extend(v.strip() for k,v in pairs if k in ('current_evidence_ref','evidence_ref') and isinstance(v,str))
-            for line in response.stdout.splitlines():
-                try:json.loads(line,object_pairs_hook=collect)
-                except ValueError:pass
+            # Even a malformed wrapper must not hide a complete inner observation.
+            decoder=json.JSONDecoder(object_pairs_hook=collect)
+            text=response.stdout
+            start=text.find('{')
+            while start>=0:
+                try:_,end=decoder.raw_decode(text,start)
+                except ValueError:end=start+1
+                start=text.find('{',end)
             write_event(base,'rejected',slot=slot,references=refs)

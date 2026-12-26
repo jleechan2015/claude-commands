@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import regression
 import roles
 from resources import cmd
+from journal import write_event, write_events, history
 
 def can_send(msg,rows):
     return bool(msg and len(msg)<=180 and msg[0].isalnum() and msg.isprintable()
@@ -21,15 +22,6 @@ def lookup(c):
     if w['id']!=c['uuid']:raise ValueError('workspace identity changed')
     live={s['id']:s for p in w['panes'] for s in p['surfaces'] if s['type']=='terminal'}
     return {k:live[v['id']]['ref'] for k,v in c['roles'].items()}
-
-def write_event(base,event,**data):
-    with (base/'events.jsonl').open('a') as f:
-        print(json.dumps(dict(utc=utc(time.time()),event=event,**data)),file=f,flush=True)
-        os.fsync(f.fileno())
-
-def history(base):
-    p=base/'events.jsonl'
-    return [json.loads(x) for x in p.read_text().splitlines()] if p.exists() else []
 
 def notify(base,c,body,alert=False):
     try:
@@ -141,7 +133,7 @@ def replay_pending(base,c):
             data={k:r[k] for k in ('slot','report','batch','protected')}
             apply_batch(base,c,data,replay=True)
 
-def dispatch(base,c,slot,result):
+def dispatch(base,c,slot,result,finish=None):
     reports=result.get('regressions')
     refs=list(regression.references(result))
     def reject(reason):
@@ -158,20 +150,23 @@ def dispatch(base,c,slot,result):
         return reject('invalid regression audit')
     by_id={r['journey_id']:r for r in reports}
     opened=pending(history(base))
-    if set(by_id)!=set(protected) or any(by_id[k].get('baseline_evidence_ref')!=v
+    if not opened.keys()<=protected.keys() or set(by_id)!=set(protected) or any(by_id[k].get('baseline_evidence_ref')!=v
             or opened.get(k,v)!=v for k,v in protected.items()):
         return reject('pending baseline mismatch')
     batch=dict(slot=slot,report=result,batch=os.urandom(16).hex(),protected=protected)
     write_event(base,'batch',**batch)
-    return apply_batch(base,c,batch)
+    return apply_batch(base,c,batch,finish=finish)
 
-def apply_batch(base,c,batch,replay=False):
+def apply_batch(base,c,batch,replay=False,finish=None):
     result=batch['report']
     slot=batch['slot']
     statuses=[]
+    staged=[]
     run=[str(base.resolve()), c.get('uuid'), c.get('started'), c.get('endpoint')]
     def emit(event,**fields):
-        write_event(base,event,slot=slot,batch=batch['batch'],**fields)
+        row=dict(event=event,slot=slot,batch=batch['batch'],**fields)
+        if event=='regression_recovery_verified':staged.append(row)
+        else:write_event(base,**row)
     for report in result['regressions']:
         if not active(base,c):raise RuntimeError('run expired during audit')
         if replay:
@@ -181,12 +176,17 @@ def apply_batch(base,c,batch,replay=False):
                    and x.get('event')=='harness_fix_intent' for x in history(base)):continue
         statuses.append(regression.handle(report,history(base),emit,
                          lambda key:send_repair(base,c,key),run))
-    write_event(base,'audit',**batch)
-    if pending(history(base)):return 'pending repair: '+', '.join(statuses)
-    if not all(x in ('no regression','recovery verified') for x in statuses):return 'insufficient evidence'
-    if not replay and result.get('steer'):
+    status='clear'
+    if pending(history(base)+staged):status='pending repair: '+', '.join(statuses)
+    elif not all(x in ('no regression','recovery verified') for x in statuses):status='insufficient evidence'
+    elif not replay and result.get('steer'):
         note='Review the latest audit in events.jsonl and reconcile the next action for slot '+str(slot)+'.'
-        status=steer(base,c,note)
-        write_event(base,'steering',slot=slot,status=status)
-        if status=='identity changed':return status
-    return 'clear' if active(base,c) else 'expired'
+        sent=steer(base,c,note)
+        write_event(base,'steering',slot=slot,status=sent)
+        if sent=='identity changed':raise RuntimeError('coordinator changed during dispatch')
+    if finish:finish(status)
+    if not active(base,c):return 'expired'
+    staged.append(dict(event='audit',**batch))
+    if finish:staged.append(dict(event='delivery',slot=slot,status=status))
+    write_events(base,staged)
+    return status

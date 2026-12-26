@@ -69,18 +69,22 @@ def observe(base,c,slot,epoch):
     p=sp.run(['diskm','run','--repo',c['repo'],'--purpose','autoprod-hour','--kind','build',
               '--budget-bytes',str(budget),'--','bash','-c',shell,'_',str(seconds)],input=prompt,text=True,capture_output=True,timeout=seconds+35)
     with verified(base,c,slot,p,initial,epoch,check_endpoint) as result:
-        status=dispatch(base,c,slot,result)
-        write_event(base,'delivery',slot=slot,status=status)
-        notify(base,c,result['summary']+' · '+status,status!='clear')
-        if not active(base,c):return 'expired'
-        check_endpoint(c)
-        if inventory(base)!=initial:raise RuntimeError('baselines changed during dispatch')
+        def finish(status):
+            # Notification announces a pending check, never pre-authorizes a release.
+            notify(base,c,'Audit in progress. Check the committed result in events.jsonl.',status!='clear')
+            check_endpoint(c)
+            if inventory(base)!=initial:raise RuntimeError('baselines changed during dispatch')
+        status=dispatch(base,c,slot,result,finish)
+        if status not in ('clear','expired') and active(base,c):
+            notify(base,c,'Audit requires attention: '+status,True)
         return status if active(base,c) else 'expired'
 
 def schedule(base,c,resume=False):
     lock=(root/(c['uuid']+'.lock')).open('a')
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     os.chdir(c['repo'])
+    if not active(base,c):return
+    check_endpoint(c)
     with roles.ownership(base,c,claim=True):pass
     write_event(base,'ready',pid=os.getpid(),deadline=utc(c['until']))
     while active(base,c):

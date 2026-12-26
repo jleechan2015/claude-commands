@@ -61,7 +61,7 @@ def fresh(reg, rows):
     current = set(references([reg]))
     for row in rows:
         if row.get("event") == "audit":
-            if current.intersection(references(row.get("report",{}).get("regressions"))):
+            if current.intersection(references(row.get("report",{}))):
                 return False
         if row.get("event") == "rejected" and current.intersection(row["references"]):
             return False
