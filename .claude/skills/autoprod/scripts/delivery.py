@@ -71,7 +71,7 @@ def steer(base,c,msg,*,repair=False):
     try:
         bound=c.get('endpoint')
         if not bound or endpoint(c)!=bound:return 'identity changed'
-    except (OSError,ValueError,KeyError,sp.SubprocessError):
+    except (OSError,ValueError,KeyError,RuntimeError,sp.SubprocessError):
         return 'identity changed'
     if not active(base,c):return 'no send'
     write_event(base,'sending',intent=msg)
@@ -143,7 +143,7 @@ def replay_pending(base,c):
 
 def dispatch(base,c,slot,result):
     reports=result.get('regressions')
-    refs=list(regression.references(reports))
+    refs=list(regression.references(result))
     def reject(reason):
         write_event(base,'rejected',slot=slot,references=refs)
         return reason
@@ -186,5 +186,7 @@ def apply_batch(base,c,batch,replay=False):
     if not all(x in ('no regression','recovery verified') for x in statuses):return 'insufficient evidence'
     if not replay and result.get('steer'):
         note='Review the latest audit in events.jsonl and reconcile the next action for slot '+str(slot)+'.'
-        write_event(base,'steering',slot=slot,status=steer(base,c,note))
-    return 'clear'
+        status=steer(base,c,note)
+        write_event(base,'steering',slot=slot,status=status)
+        if status=='identity changed':return status
+    return 'clear' if active(base,c) else 'expired'

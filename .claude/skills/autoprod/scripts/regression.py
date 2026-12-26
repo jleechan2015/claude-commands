@@ -45,14 +45,16 @@ def should_dispatch_fix(rows, key):
 
 
 def references(items):
-    """Collect observation identifiers even from incomplete journey inventories."""
-    for item in items if isinstance(items,list) else []:
-        if not isinstance(item,dict):
-            continue
-        check = item.get("reproduction")
-        for ref in (item.get("current_evidence_ref"), check.get("evidence_ref") if isinstance(check,dict) else None):
-            if isinstance(ref,str) and ref.strip():
-                yield ref.strip()
+    """Recognize evidence fields independently of the surrounding schema."""
+    if isinstance(items, list):
+        for item in items:
+            yield from references(item)
+    elif isinstance(items, dict):
+        for key,value in items.items():
+            if key in ('current_evidence_ref','evidence_ref') and isinstance(value,str) and value.strip():
+                yield value.strip()
+            else:
+                yield from references(value)
 
 
 def fresh(reg, rows):

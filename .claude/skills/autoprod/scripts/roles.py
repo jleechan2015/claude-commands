@@ -24,10 +24,11 @@ def ownership(base,config,claim=False):
     with owner.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX if claim else fcntl.LOCK_SH)
         if claim:
-            save(owner,identity)
-        elif read(owner)!=identity:
+            save(owner,dict(identity,epoch=os.urandom(16).hex()))
+        state=read(owner)
+        if {k:state.get(k) for k in identity}!=identity or not state.get('epoch'):
             raise RuntimeError("different run owns workspace")
-        yield
+        yield state['epoch']
 
 def save(path,value):
     path.parent.mkdir(parents=True,exist_ok=True)

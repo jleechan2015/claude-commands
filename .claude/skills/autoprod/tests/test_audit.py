@@ -26,6 +26,10 @@ class Audit(unittest.TestCase):
         self.addCleanup(case.cleanup)
         self.base = Path(case.name)/"run"
         self.config = dict(repo=case.name, workspace="w", uuid="w", started=1, until=time.time()+500)
+        self.config["endpoint"]=dict(surface="s",process="agent",repo="repo")
+        binding=patch.object(runtime, "endpoint",return_value=self.config["endpoint"])
+        binding.start()
+        self.addCleanup(binding.stop)
         with runtime.roles.ownership(self.base,self.config,claim=True): pass
         runtime.save(self.base/"journeys.json", {"journey-a":"baseline-1"})
         runtime.save(self.base/"forecast.json", {"outcomes":["original"]})
@@ -137,7 +141,7 @@ class Audit(unittest.TestCase):
 
     def test_interrupted_send_requires_receipt_and_new_evidence(self):
         reg=report()
-        key=delivery.regression.regression_fingerprint(reg,[],[str(self.base.resolve()),"w",1,None])
+        key=delivery.regression.regression_fingerprint(reg,[],[str(self.base.resolve()),"w",1,self.config["endpoint"]])
         runtime.write_event(self.base,"harness_fix_intent",fingerprint=key,attempt=1,**{
             k:reg[k] for k in ("journey_id","current_evidence_ref","baseline_evidence_ref")})
         self.assertIn("pending",self.audit(green()))

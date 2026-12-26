@@ -6,6 +6,7 @@ import roles
 from delivery import active, dispatch, endpoint, history, lookup, notify, reconcile, registry, replay_pending, utc, write_event
 from resources import admission, budget, cmd
 from roles import read, save
+from observations import inventory, verified
 
 home=Path.home()
 here=Path(__file__).resolve()
@@ -40,19 +41,8 @@ def freeze(base,slot):
     if source.is_file():save(dest,read(source))
     else:write_event(base,'missing_forecast',slot=slot)
 
-def parse_reply(text):
-    # The lease may emit lifecycle records around the single observer answer.
-    replies=[]
-    for line in text.splitlines():
-        if not line.strip():continue
-        data=json.loads(line,object_pairs_hook=roles.unique_values)
-        if not isinstance(data,dict):raise ValueError('invalid observer output')
-        if data.get('event') in ('admitted','finished') and 'regressions' not in data and 'summary' not in data:
-            continue
-        replies.append(data)
-    if len(replies)!=1 or not isinstance(replies[0].get('summary'),str):
-        raise ValueError('expected exactly one audit report')
-    return replies[0]
+def check_endpoint(c):
+    if endpoint(c)!=c['endpoint']:raise RuntimeError('coordinator changed')
 
 def check(base,c,slot):
     # Obtain observations inside the same lock as the decision. A slow earlier
@@ -60,14 +50,15 @@ def check(base,c,slot):
     with (base/'audit.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         if not active(base,c):return 'expired'
-        with roles.ownership(base,c):
+        with roles.ownership(base,c) as epoch:
+            check_endpoint(c)
             replay_pending(base,c)
             reconcile(base)
-        return observe(base,c,slot)
+        return observe(base,c,slot,epoch)
 
-def observe(base,c,slot):
+def observe(base,c,slot,epoch):
     refs=lookup(c)
-    initial=registry(base)
+    initial=inventory(base)
     prompt=(here.parents[1]/'references/auditor.md').read_text()
     prompt+=f"\nRun directory {base}, UTC deadline {utc(c['until'])}, slot {slot}, workspace {c['workspace']}, IDs {refs}. Read run.json, mission.md, roadmap.md, journeys.json and its protected baselines, and events.jsonl including open incidents. Inspect current evidence and reproduce regressions independently."
     freeze(base,slot)
@@ -77,25 +68,14 @@ def observe(base,c,slot):
     shell='set -eu; timeout -k 10s "$1" codex exec --ephemeral --sandbox read-only -C "$PWD" -o "$OUTPUT_ROOT/result" - >/dev/null 2>"$OUTPUT_ROOT/diagnostic"; cat "$OUTPUT_ROOT/result"'
     p=sp.run(['diskm','run','--repo',c['repo'],'--purpose','autoprod-hour','--kind','build',
               '--budget-bytes',str(budget),'--','bash','-c',shell,'_',str(seconds)],input=prompt,text=True,capture_output=True,timeout=seconds+35)
-    try:
-        if p.returncode:raise RuntimeError('leased observer exit '+str(p.returncode))
-        result=parse_reply(p.stdout)
-        with roles.ownership(base,c):
-            if registry(base)!=initial:raise RuntimeError('baselines changed while observing')
-            status=dispatch(base,c,slot,result)
-            write_event(base,'delivery',slot=slot,status=status)
-            notify(base,c,result['summary']+' · '+status,status!='clear')
-            return status
-    except (ValueError,RuntimeError,OSError):
-        # Preserve even conflicting references without retaining arbitrary observer output.
-        refs=[]
-        def collect(pairs):
-            refs.extend(v.strip() for k,v in pairs if k in ('current_evidence_ref','evidence_ref') and isinstance(v,str))
-        for line in p.stdout.splitlines():
-            try:json.loads(line,object_pairs_hook=collect)
-            except ValueError:pass
-        write_event(base,'rejected',slot=slot,references=refs)
-        raise
+    with verified(base,c,slot,p,initial,epoch,check_endpoint) as result:
+        status=dispatch(base,c,slot,result)
+        write_event(base,'delivery',slot=slot,status=status)
+        notify(base,c,result['summary']+' · '+status,status!='clear')
+        if not active(base,c):return 'expired'
+        check_endpoint(c)
+        if inventory(base)!=initial:raise RuntimeError('baselines changed during dispatch')
+        return status if active(base,c) else 'expired'
 
 def schedule(base,c,resume=False):
     lock=(root/(c['uuid']+'.lock')).open('a')
@@ -172,6 +152,7 @@ def main(stack):
     if args.action in ('preflight','smoke'):
         os.chdir(c['repo'])
         status=boundary(base,c,args.action)
+        if not active(base,c):status='expired'
         print(status)
         if status!='clear':raise SystemExit(1)
         return
