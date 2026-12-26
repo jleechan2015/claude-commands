@@ -3,7 +3,7 @@
 import argparse, fcntl, json, os, re, runpy, subprocess as sp, sys, time
 from pathlib import Path
 import roles
-from integration import STEPS
+from integration import STEPS, unresolved_landing
 from delivery import active, dispatch, endpoint, history, lookup, notify, reconcile, registry, replay_pending, utc, write_event
 from resources import admission, budget, cmd
 from roles import read, save
@@ -31,6 +31,12 @@ def assert_roles(pair):
     if not pair['coordinator']['id'] or not pair['designer']['id'] or pair['coordinator']['id']==pair['designer']['id']:
         raise ValueError('distinct verified roles required')
 
+def check_window(c):
+    if (type(c['started']) is not int or type(c['until']) is not int or c['until']<=c['started']
+            or c['original_started_at']!=utc(c['started']) or c['approved_for_started_at']!=utc(c['started'])
+            or c['approved_until']!=utc(c['until'])):
+        raise ValueError('run clock differs from recorded approval')
+
 def needs_audit(rows,slot):
     return not any(r.get('event')=='audit' and r.get('slot')==slot for r in rows)
 
@@ -50,6 +56,8 @@ def check(base,c,slot,*,admit=False):
     # verification can never arrive after a newer dispatch for this run.
     with (base/'audit.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
+        if slot in ("plan","preflight") and unresolved_landing(history(base)):
+            return "unresolved landing"
         if slot in STEPS:write_event(base,'boundary_started',slot=slot)
         if not active(base,c):return 'expired'
         if admit and not admission():raise RuntimeError('resource floor')
@@ -58,9 +66,9 @@ def check(base,c,slot,*,admit=False):
             snapshot=binding(base,c,source_revision)
             receipts=consumed(base)
             def validate():
-                check_receipts(base,receipts)
                 check_endpoint(c)
                 if binding(base,c,source_revision)!=snapshot:raise RuntimeError('audit inputs changed')
+                check_receipts(base,receipts)
                 if not active(base,c):raise RuntimeError('inactive run')
             c=dict(c,proof_target=snapshot,before_effect=validate)
             check_receipts(base,receipts)
@@ -84,7 +92,7 @@ def observe(base,c,slot,epoch):
         p=sp.run(['diskm','run','--repo',c['repo'],'--purpose','autoprod-hour','--kind','build',
                   '--budget-bytes',str(budget),'--','bash','-c',shell,'_',str(seconds)],input=prompt,text=True,capture_output=True,timeout=seconds+35,cwd=c['repo'])
     except sp.TimeoutExpired as exc:
-        reject_output(base,slot,exc.stdout or "")
+        reject_output(base,slot,exc.stdout or "",c["proof_target"])
         raise
     with verified(base,c,slot,p,initial,epoch,lambda _:c['before_effect']()) as result:
         def finish(status):
@@ -172,6 +180,7 @@ def main(stack):
     c=read(path)
     if args.action=='status':print(json.dumps([c,history(base)[-4:]]));return
     if args.action=='stop':(base/'STOP').touch();return
+    check_window(c)
     if args.action in STEPS:
         status=boundary(base,c,args.action)
         if not active(base,c):status='expired'

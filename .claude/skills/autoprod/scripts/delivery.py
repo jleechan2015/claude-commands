@@ -138,12 +138,12 @@ def replay_pending(base,c):
 def dispatch(base,c,slot,result,finish=None):
     reports=result.get('regressions')
     refs=list(regression.references(result))
+    protected=registry(base)
     def reject(reason):
-        write_event(base,'rejected',slot=slot,references=refs,protected=registry(base))
+        write_event(base,'rejected',slot=slot,references=refs,report=result,protected=protected,target=c.get('proof_target'))
         return reason
     if not active(base,c):return reject('expired')
     if result.get('stop') is True:return reject('stop reported')
-    protected=registry(base)
     if not protected or not isinstance(reports,list) or len(reports)!=len(protected):
         return reject('missing regression audit')
     if len(set(refs))!=len(refs) or set(refs).intersection(protected.values()):
@@ -160,15 +160,15 @@ def dispatch(base,c,slot,result,finish=None):
     return apply_batch(base,c,batch,finish=finish)
 
 def apply_batch(base,c,batch,replay=False,finish=None):
-    result=batch['report']
-    slot=batch['slot']
-    conflict=integration.conflict(batch,history(base))
+    result,slot=batch['report'],batch['slot']
+    prior=[r for r in history(base) if r.get('batch')!=batch['batch'] or r['event']!='batch']
+    conflict=integration.conflict(batch,prior)
     if conflict:
         write_event(base,'rejected',slot=slot,batch=batch['batch'],references=list(regression.references(result)),protected=batch['protected'])
         return conflict
     statuses,staged=[],[]
     reviewed=regression.reviewed(result,batch.get("target"))
-    problem=integration.problem(batch,history(base),reviewed)
+    problem=integration.problem(batch,prior,reviewed)
     run=[str(base.resolve()), c.get('uuid'), c.get('started'), c.get('endpoint')]
     def emit(event,**fields):
         row=dict(event=event,slot=slot,batch=batch['batch'],**fields)
@@ -182,7 +182,7 @@ def apply_batch(base,c,batch,replay=False,finish=None):
             if not regression.confirmed_regression(report):continue
             if any(x.get('batch')==batch['batch'] and x.get('journey_id')==report['journey_id']
                    and x.get('event')=='harness_fix_intent' for x in history(base)):continue
-        statuses.append(regression.handle(report,history(base),emit,
+        statuses.append(regression.handle(report,prior,emit,
                          lambda key:send_repair(base,c,key),run,review_ok=reviewed and not problem))
     status=problem or 'clear'
     if pending(history(base)+staged):status='pending repair: '+', '.join(statuses)

@@ -101,9 +101,20 @@ class Provenance(unittest.TestCase):
                 self.assertFalse(self.events("regression_recovery_verified"))
 
     def test_exact_head_receipts_cannot_be_relabeled(self):
-        self.assertEqual(self.check("plan",steps.PR),"clear")
-        self.assertEqual(self.check("preflight",steps.READY),"clear")
-        self.assertEqual(self.check("preflight",steps.READY),"clear")
+        for mode in ("passed","rejected","incomplete"):
+            with self.subTest(mode=mode):
+                self.setUp()
+                self.assertEqual(self.check("plan",steps.PR),"clear")
+                if mode=="passed":
+                    self.assertEqual(self.check("preflight",steps.READY),"clear")
+                    self.assertEqual(self.check("preflight",steps.READY),"clear")
+                elif mode=="rejected":
+                    self.assertNotEqual(self.check("preflight",steps.READY,integration=dict(verdict="fail",ref="dissent")),"clear")
+                else:
+                    self.assertNotEqual(self.check("preflight",steps.READY,regressions=[]),"clear")
+                self._check_changed_revision()
+
+    def _check_changed_revision(self):
         target=dict(steps.READY,candidate=steps.OTHER,
             authority=dict(steps.GRANT,revision=steps.OTHER,ref="grant-B"),
             readiness=dict(steps.STAMP,revision=steps.OTHER,ref="stamp-B"))

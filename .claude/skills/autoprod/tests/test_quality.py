@@ -47,11 +47,12 @@ class Quality(unittest.TestCase):
                       authority=dict(integration.GRANT,revision=other))
         self.assertEqual(self.check("plan", integration.DIRECT), "clear")
         self.assertNotEqual(self.check("preflight", target),"clear")
-        self.assertEqual(self.check("preflight", target, quality=quality(other)),"clear")
+        reviewed=dict(quality(other),final_cs="other-cs",final_ponytail="other-reuse")
+        self.assertEqual(self.check("preflight", target, quality=reviewed),"clear")
         target["landed"] = other
-        self.assertEqual(self.check("landed", target, quality=quality(other)),"clear")
+        self.assertEqual(self.check("landed", target, quality=reviewed),"clear")
         self.assertNotEqual(self.check("smoke", target),"clear")
-        self.assertEqual(self.check("smoke", target, quality=quality(other)),"clear")
+        self.assertEqual(self.check("smoke", target, quality=reviewed),"clear")
 
     def test_failing_journey_still_dispatches_once_without_green_review(self):
         with patch.object(delivery,"steer",return_value="sent") as send:

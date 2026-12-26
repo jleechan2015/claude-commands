@@ -66,7 +66,10 @@ class Integration(unittest.TestCase):
                 wrong=dict(FAST,landed=OTHER)
                 self.assertNotEqual(self.check("landed",wrong),"clear")
                 self.assertNotEqual(self.check(slot,wrong),"clear")
-                self.assertNotEqual(self.check(slot,FAST),"clear")
+                for step, target in (("plan",DIRECT),("preflight",FAST),("smoke",FAST),(slot,FAST)):
+                    with self.subTest(step=step):
+                        self.assertNotEqual(self.check(step,target),"clear")
+                        self.assertFalse(self.events("regression_recovery_verified"))
                 runtime.save(self.base/"target.json",{})
                 self.assertNotEqual(fixture.Audit.audit(self,fixture.green() | dict(current_evidence_ref="removed",
                     reproduction=dict(result="not_reproduced",evidence_ref="removed-check")),slot=slot),"clear")

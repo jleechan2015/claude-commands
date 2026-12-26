@@ -64,7 +64,7 @@ def verified(base,c,slot,response,initial,epoch,check_endpoint):
         # Until a durable batch owns these references, an interrupted acquisition consumes them.
         if not any(r.get("event") in ("batch","rejected") and r.get("slot")==slot
                    for r in history(base)[before:]):
-            reject_output(base,slot,response.stdout)
+            reject_output(base,slot,response.stdout,c.get("proof_target"))
 
 
 def consumed(base):
@@ -88,7 +88,7 @@ def check_receipts(base, pending):
             raise RuntimeError("reconciled receipt changed")
 
 
-def reject_output(base,slot,text):
+def reject_output(base,slot,text,target=None):
     if isinstance(text,bytes):text=text.decode("utf-8",errors="replace")
     refs=[]
     # Read complete JSON string pairs even if the enclosing report was cut short.
@@ -104,4 +104,8 @@ def reject_output(base,slot,text):
         except ValueError:
             end=start+1
         start=text.find('"',end)
-    write_event(base,'rejected',slot=slot,references=refs,protected=registry(base))
+    inventory=(target or {}).get("inventory")
+    try:quality=parse_reply(text).get("quality")
+    except (TypeError, ValueError):quality=None
+    write_event(base,'rejected',slot=slot,references=refs,protected=inventory[-1] if inventory else {},
+                target=target,report={"quality":quality})

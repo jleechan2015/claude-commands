@@ -99,7 +99,7 @@ def fixed_refs(batch):
     fields = {"baseline:" + k: v for k,v in batch.get("protected", {}).items()}
     if isinstance(quality, dict):
         for k in REVIEWS:
-            fields[(k, quality.get("revision") if k.startswith("final_") else None)] = quality.get(k)
+            fields[json.dumps([k, quality.get("revision") if k.startswith("final_") else None])] = quality.get(k)
     if isinstance(target, dict):
         fields.update((k, target.get(k)) for k in ("scope_ref", "policy_ref"))
         for k in ("authority", "readiness"):
@@ -109,33 +109,35 @@ def fixed_refs(batch):
     return {k:v.strip() for k,v in fields.items() if isinstance(v,str) and v.strip()}
 
 
+def owners(rows):
+    """First use wins. A later rejection can neither erase nor reassign a receipt."""
+    used = {}
+    for row in rows:
+        event = row.get("event")
+        if event == "repair_reconciled":
+            used.setdefault(row.get("evidence"), "repair")
+        if event not in ("batch", "audit", "rejected"):
+            continue
+        # The inventory predates its own observation, even on the first rejected audit.
+        for role, ref in fixed_refs(row).items():
+            used.setdefault(ref, role)
+        for ref in row.get("references", []):
+            used.setdefault(ref, "observation")
+        for ref in references(row.get("report", {})):
+            used.setdefault(ref, "observation")
+    return used
+
+
 def independent(batch, rows):
     fields = fixed_refs(batch)
     current = set(fields.values())
-    if len(current) != len(fields) or current.intersection(references(batch["report"])):
-        return False
-    # A bad observation cannot invalidate a previously pinned baseline or policy.
-    pinned = {ref:name for row in rows if row.get("event") in ("audit","rejected")
-              for name,ref in fixed_refs(row).items()}
-    if any(pinned.get(ref, name) != name for name,ref in fields.items()):
-        return False
-    return fresh([{"ref":ref} for ref in current if ref not in pinned], rows)
+    used = owners(rows)
+    return (len(current) == len(fields) and not current.intersection(references(batch["report"]))
+            and all(used.get(ref, role) == role for role,ref in fields.items()))
 
 
 def fresh(reg, rows):
-    current = set(references([reg]))
-    for row in rows:
-        if row.get("event") == "repair_reconciled" and row.get("evidence") in current:
-            return False
-        if row.get("event") == "audit":
-            if current.intersection(fixed_refs(row).values()):
-                return False
-            if current.intersection(references(row.get("report",{}))):
-                return False
-        if row.get("event") == "rejected" and (current.intersection(row["references"])
-                or current.intersection(row.get("protected", {}).values())):
-            return False
-    return True
+    return set(references(reg)).isdisjoint(owners(rows))
 
 
 def verified_recovery(reg, rows, key):

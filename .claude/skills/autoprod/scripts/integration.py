@@ -52,13 +52,17 @@ def conflict(batch, rows):
     return None
 
 
+def unresolved_landing(rows):
+    last = next((r for r in reversed(rows) if r.get("slot") == "landed"
+                 and r.get("event") in ("boundary_started","batch","audit","rejected")), None)
+    return last is not None and last.get("status") != "clear"
+
+
 def problem(batch, rows, reviewed):
     step = batch["slot"]
+    if step != "landed" and unresolved_landing(rows):
+        return "unresolved landing"
     if step not in STEPS:
-        last = next((r for r in reversed(rows) if r.get("slot") == "landed"
-                     and r.get("event") in ("boundary_started","batch","audit","rejected")), None)
-        if last and last.get("status") != "clear":
-            return "unresolved landing"
         return None
     if "integration" not in batch["report"]:
         return "missing integration audit"

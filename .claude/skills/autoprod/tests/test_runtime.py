@@ -14,6 +14,13 @@ class Runtime(unittest.TestCase):
         self.assertEqual(r.next_step(1000,3700,3700),("finish",None))
         self.assertEqual(r.next_step(1000,9700,4600),("audit",4600))
         self.assertEqual(r.next_step(1000,9700,3000,True),("finish",None))
+    def test_run_window_cannot_be_extended_or_rekeyed_on_resume(self):
+        c=dict(started=100,until=3700,original_started_at=r.utc(100),
+               approved_for_started_at=r.utc(100),approved_until=r.utc(3700))
+        r.check_window(c)
+        for change in (dict(started=101),dict(until=3701),dict(approved_for_started_at=r.utc(101))):
+            with self.assertRaises(ValueError):r.check_window(c|change)
+
     def test_restart(self):
         self.assertEqual(r.next_step(4600,9000,4601),("wait",8200))
         self.assertFalse(can_send("same",[{"intent":"same"}]))
