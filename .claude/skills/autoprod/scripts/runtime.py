@@ -33,22 +33,19 @@ def needs_audit(rows,slot):
     return not any(r.get('event')=='audit' and r.get('slot')==slot for r in rows)
 
 def freeze(base,slot):
+    if not isinstance(slot,int):slot=f'{slot}-{time.time_ns()}'
     dest=base/f'forecast-{slot}.json'
     if dest.exists():return
     source=base/'forecast.json'
     if source.is_file():save(dest,read(source))
     else:write_event(base,'missing_forecast',slot=slot)
 
-def unique_values(pairs):
-    if len(dict(pairs))!=len(pairs):raise ValueError("duplicate JSON keys")
-    return dict(pairs)
-
 def parse_reply(text):
     # The lease may emit lifecycle records around the single observer answer.
     replies=[]
     for line in text.splitlines():
         if not line.strip():continue
-        data=json.loads(line,object_pairs_hook=unique_values)
+        data=json.loads(line,object_pairs_hook=roles.unique_values)
         if not isinstance(data,dict):raise ValueError('invalid observer output')
         if data.get('event') in ('admitted','finished') and 'regressions' not in data and 'summary' not in data:
             continue
@@ -63,8 +60,9 @@ def check(base,c,slot):
     with (base/'audit.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         if not active(base,c):return 'expired'
-        replay_pending(base,c)
-        reconcile(base)
+        with roles.ownership(base,c):
+            replay_pending(base,c)
+            reconcile(base)
         return observe(base,c,slot)
 
 def observe(base,c,slot):
@@ -79,22 +77,31 @@ def observe(base,c,slot):
     shell='set -eu; timeout -k 10s "$1" codex exec --ephemeral --sandbox read-only -C "$PWD" -o "$OUTPUT_ROOT/result" - >/dev/null 2>"$OUTPUT_ROOT/diagnostic"; cat "$OUTPUT_ROOT/result"'
     p=sp.run(['diskm','run','--repo',c['repo'],'--purpose','autoprod-hour','--kind','build',
               '--budget-bytes',str(budget),'--','bash','-c',shell,'_',str(seconds)],input=prompt,text=True,capture_output=True,timeout=seconds+35)
-    if p.returncode:raise RuntimeError('leased observer exit '+str(p.returncode))
-    try:result=parse_reply(p.stdout)
-    except ValueError:
-        write_event(base,'conflicting_reports',slot=slot)
+    try:
+        if p.returncode:raise RuntimeError('leased observer exit '+str(p.returncode))
+        result=parse_reply(p.stdout)
+        with roles.ownership(base,c):
+            if registry(base)!=initial:raise RuntimeError('baselines changed while observing')
+            status=dispatch(base,c,slot,result)
+            write_event(base,'delivery',slot=slot,status=status)
+            notify(base,c,result['summary']+' · '+status,status!='clear')
+            return status
+    except (ValueError,RuntimeError,OSError):
+        # Preserve even conflicting references without retaining arbitrary observer output.
+        refs=[]
+        def collect(pairs):
+            refs.extend(v.strip() for k,v in pairs if k in ('current_evidence_ref','evidence_ref') and isinstance(v,str))
+        for line in p.stdout.splitlines():
+            try:json.loads(line,object_pairs_hook=collect)
+            except ValueError:pass
+        write_event(base,'rejected',slot=slot,references=refs)
         raise
-    if registry(base)!=initial:raise RuntimeError('baselines changed while observing')
-    status=dispatch(base,c,slot,result)
-    write_event(base,'delivery',slot=slot,status=status)
-    notify(base,c,result['summary']+' · '+status,status!='clear')
-    return status
 
 def schedule(base,c,resume=False):
     lock=(root/(c['uuid']+'.lock')).open('a')
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     os.chdir(c['repo'])
-    save(root/(c['uuid']+'.active.json'),{'run':base.name,'started':c['started']})
+    with roles.ownership(base,c,claim=True):pass
     write_event(base,'ready',pid=os.getpid(),deadline=utc(c['until']))
     while active(base,c):
         now=int(time.time())
@@ -129,8 +136,6 @@ def schedule(base,c,resume=False):
 
 def boundary(base,c,kind):
     if not active(base,c) or not admission():raise RuntimeError('stopped, expired or resource floor')
-    if read(root/(c['uuid']+'.active.json'))!={'run':base.name,'started':c['started']}:
-        raise RuntimeError('different run owns workspace')
     return check(base,c,kind)
 
 def main(stack):

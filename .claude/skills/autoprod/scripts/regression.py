@@ -44,22 +44,25 @@ def should_dispatch_fix(rows, key):
                           or log[-1].get("outcome") == "not_delivered")
 
 
+def references(items):
+    """Collect observation identifiers even from incomplete journey inventories."""
+    for item in items if isinstance(items,list) else []:
+        if not isinstance(item,dict):
+            continue
+        check = item.get("reproduction")
+        for ref in (item.get("current_evidence_ref"), check.get("evidence_ref") if isinstance(check,dict) else None):
+            if isinstance(ref,str) and ref.strip():
+                yield ref.strip()
+
+
 def fresh(reg, rows):
-    """Both pieces of proof must postdate earlier uses, including prior recoveries."""
-    current = {reg["current_evidence_ref"], reg["reproduction"]["evidence_ref"]}
+    current = set(references([reg]))
     for row in rows:
-        if row.get("event") != "audit":
-            continue
-        items = row.get("report", {}).get("regressions")
-        if not isinstance(items, list):
-            continue
-        for item in items:
-            if not isinstance(item, dict) or item.get("journey_id") != reg["journey_id"]:
-                continue
-            check = item.get("reproduction")
-            refs=[item.get("current_evidence_ref"), check.get("evidence_ref") if isinstance(check,dict) else None]
-            if any(isinstance(ref,str) and ref in current for ref in refs):
+        if row.get("event") == "audit":
+            if current.intersection(references(row.get("report",{}).get("regressions"))):
                 return False
+        if row.get("event") == "rejected" and current.intersection(row["references"]):
+            return False
     return True
 
 
@@ -92,6 +95,7 @@ def handle(reg, rows, emit, send, run=""):
         return "recovery verified"
     if not should_dispatch_fix(rows, key):
         return "existing incident"
+    fields["attempt"] = 1 + sum(r["event"]=="harness_fix_intent" for r in log)
     emit("harness_fix_intent", **fields)
     try:
         status = send(key)

@@ -57,7 +57,8 @@ class Lifecycle(fixture.unittest.TestCase):
 
     def test_interrupt_mid_batch_replays_only_missing_dispatch(self):
         runtime.save(self.base/"journeys.json",{"journey-a":"baseline-1","b":"b1"})
-        second=report(journey_id="b",baseline_evidence_ref="b1")
+        second=report(journey_id="b",baseline_evidence_ref="b1",current_evidence_ref="red-b",
+                      reproduction=dict(result="reproduced",evidence_ref="check-b"))
         send_results=[]
         def crash(*args,**kwargs):
             send_results.append(args[2])
@@ -75,7 +76,8 @@ class Lifecycle(fixture.unittest.TestCase):
     def test_two_runs_have_different_command_keys(self):
         with patch.object(delivery,"steer",return_value="sent") as send:
             self.audit(report())
-            self.base=self.base/"new-run"
+            self.base=self.base.parent/"new-run"
+            with runtime.roles.ownership(self.base,self.config,claim=True):pass
             runtime.save(self.base/"journeys.json",{"journey-a":"baseline-1"})
             self.audit(report())
             self.assertNotEqual(send.call_args_list[0].args[2],send.call_args_list[1].args[2])

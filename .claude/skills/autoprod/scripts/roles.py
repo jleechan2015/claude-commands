@@ -2,15 +2,32 @@
 """Role discovery and optional creation for the autoprod cmux workspace adapter."""
 import argparse
 import json
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import fcntl
 import tempfile, os
 from pathlib import Path
 import subprocess
 import sys
 
+def unique_values(pairs):
+    if len(dict(pairs))!=len(pairs):raise ValueError("duplicate JSON keys")
+    return dict(pairs)
+
 def read(path):
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(),object_pairs_hook=unique_values)
+
+@contextmanager
+def ownership(base,config,claim=False):
+    """Transfer and dispatch exclude one another. Never lock across model inference."""
+    owner=base.parent/(config["uuid"]+".active.json")
+    identity={"run":base.name,"started":config["started"]}
+    with owner.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX if claim else fcntl.LOCK_SH)
+        if claim:
+            save(owner,identity)
+        elif read(owner)!=identity:
+            raise RuntimeError("different run owns workspace")
+        yield
 
 def save(path,value):
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -96,8 +113,10 @@ def inspect_roles(args,stack):
             if p.returncode:
                 raise RuntimeError(p.stderr.strip() or "cmux new-surface failed")
             after = workspace_for(tree(), args.workspace)
+            if after.get("id") != w["id"]:
+                raise ValueError("workspace identity changed during creation")
             after_surfaces = [s for pane in after.get("panes", []) for s in pane.get("surfaces", []) if s.get("type") == "terminal"]
-            before_ids = {s.get("id") for s in surfaces}
+            before_ids = {s.get("id") for pane in current["panes"] for s in pane.get("surfaces",[])}
             fresh = [s for s in after_surfaces if s.get("id") not in before_ids and s.get("id") and s.get("ref")]
             if len(fresh) != 1:
                 raise RuntimeError("created surface cannot be uniquely rebound by new ref and UUID")

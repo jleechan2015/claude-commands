@@ -108,10 +108,16 @@ def reconcile(base):
         try:receipt=roles.read(path)
         except (ValueError,OSError):continue
         if not isinstance(receipt,dict):continue
+        attempt=latest[key]['attempt']
+        if type(receipt.get('attempt'))!=int or receipt['attempt']!=attempt:continue
+        if receipt.get('outcome')=='not_delivered' and log[-1].get('status')=='sent':continue
         proof=receipt.get('evidence')
         if (receipt.get('fingerprint')==key and receipt.get('outcome') in ('completed','not_delivered')
                 and isinstance(proof,str) and proof.strip() and not any(r.get('evidence')==proof for r in log)):
-            write_event(base,'repair_reconciled',fingerprint=key,outcome=receipt['outcome'],evidence=proof)
+            write_event(base,'repair_reconciled',fingerprint=key,attempt=attempt,outcome=receipt['outcome'],evidence=proof)
+            if (attempt==3 and receipt['outcome']=='not_delivered'
+                    and not any(r.get('event')=='harness_fix_blocked' and r.get('fingerprint')==key for r in rows)):
+                write_event(base,'harness_fix_blocked',fingerprint=key,attempt=attempt)
 
 def pending(rows):
     closed={x['fingerprint'] for x in rows if x.get('event')=='regression_recovery_verified'}
@@ -136,19 +142,25 @@ def replay_pending(base,c):
             apply_batch(base,c,data,replay=True)
 
 def dispatch(base,c,slot,result):
-    if not active(base,c):return 'expired'
-    if result.get('stop') is True:return 'stop reported'
     reports=result.get('regressions')
+    refs=list(regression.references(reports))
+    def reject(reason):
+        write_event(base,'rejected',slot=slot,references=refs)
+        return reason
+    if not active(base,c):return reject('expired')
+    if result.get('stop') is True:return reject('stop reported')
     protected=registry(base)
     if not protected or not isinstance(reports,list) or len(reports)!=len(protected):
-        return 'missing regression audit'
+        return reject('missing regression audit')
+    if len(set(refs))!=len(refs) or set(refs).intersection(protected.values()):
+        return reject('overlapping evidence')
     if any(not isinstance(r,dict) or not isinstance(r.get('journey_id'),str) for r in reports):
-        return 'invalid regression audit'
+        return reject('invalid regression audit')
     by_id={r['journey_id']:r for r in reports}
     opened=pending(history(base))
     if set(by_id)!=set(protected) or any(by_id[k].get('baseline_evidence_ref')!=v
             or opened.get(k,v)!=v for k,v in protected.items()):
-        return 'pending baseline mismatch'
+        return reject('pending baseline mismatch')
     batch=dict(slot=slot,report=result,batch=os.urandom(16).hex(),protected=protected)
     write_event(base,'batch',**batch)
     return apply_batch(base,c,batch)

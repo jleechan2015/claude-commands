@@ -24,8 +24,9 @@ class Audit(unittest.TestCase):
     def setUp(self):
         case = tempfile.TemporaryDirectory()
         self.addCleanup(case.cleanup)
-        self.base = Path(case.name)
-        self.config = dict(repo=case.name, workspace="w", until=time.time()+500)
+        self.base = Path(case.name)/"run"
+        self.config = dict(repo=case.name, workspace="w", uuid="w", started=1, until=time.time()+500)
+        with runtime.roles.ownership(self.base,self.config,claim=True): pass
         runtime.save(self.base/"journeys.json", {"journey-a":"baseline-1"})
         runtime.save(self.base/"forecast.json", {"outcomes":["original"]})
 
@@ -40,9 +41,10 @@ class Audit(unittest.TestCase):
         return [e for e in runtime.history(self.base) if e["event"]==event]
 
     def reconcile(self):
-        key = self.events("harness_fix_intent")[-1]["fingerprint"]
+        intent = self.events("harness_fix_intent")[-1]
+        key = intent["fingerprint"]
         runtime.save(self.base/"reconciled"/(key+".json"),dict(
-            fingerprint=key,outcome="completed",evidence="work/verified-"+key))
+            fingerprint=key,attempt=intent["attempt"],outcome="completed",evidence="work/verified-"+key))
 
     def test_boundaries_dispatch_once_and_verify_recovery(self):
         with patch.object(delivery,"steer",return_value="sent") as send:
@@ -89,7 +91,8 @@ class Audit(unittest.TestCase):
             self.assertNotEqual(self.audit(report(),report()),"clear")
             send.assert_not_called()
             runtime.save(self.base/"journeys.json",{"journey-a":"baseline-1","b":"baseline-2"})
-            self.assertIn("pending",self.audit(report(),green() | {
+            self.assertIn("pending",self.audit(report(current_evidence_ref="second",
+                reproduction=dict(result="reproduced",evidence_ref="repeat")),green() | {
                 "journey_id":"b", "baseline_evidence_ref":"baseline-2"}))
             send.assert_called_once()
 
@@ -134,8 +137,8 @@ class Audit(unittest.TestCase):
 
     def test_interrupted_send_requires_receipt_and_new_evidence(self):
         reg=report()
-        key=delivery.regression.regression_fingerprint(reg,[],[str(self.base.resolve()),None,None,None])
-        runtime.write_event(self.base,"harness_fix_intent",fingerprint=key,**{
+        key=delivery.regression.regression_fingerprint(reg,[],[str(self.base.resolve()),"w",1,None])
+        runtime.write_event(self.base,"harness_fix_intent",fingerprint=key,attempt=1,**{
             k:reg[k] for k in ("journey_id","current_evidence_ref","baseline_evidence_ref")})
         self.assertIn("pending",self.audit(green()))
         self.reconcile()
