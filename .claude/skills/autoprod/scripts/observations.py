@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json
 import roles
+from regression import OBSERVATIONS
 from resources import cmd
 from delivery import registry, write_event
 
@@ -61,7 +62,7 @@ def verified(base,c,slot,response,initial,epoch,check_endpoint):
         if not accepted:
             refs=[]
             def collect(pairs):
-                refs.extend(v.strip() for k,v in pairs if k in ('current_evidence_ref','evidence_ref') and isinstance(v,str))
+                refs.extend(v.strip() for k,v in pairs if k in OBSERVATIONS and isinstance(v,str))
             # Even a malformed wrapper must not hide a complete inner observation.
             decoder=json.JSONDecoder(object_pairs_hook=collect)
             text=response.stdout

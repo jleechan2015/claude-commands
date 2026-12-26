@@ -22,7 +22,7 @@ class CommitBoundary(unittest.TestCase):
             "reproduction":{"result":"not_reproduced","evidence_ref":proof}}
 
     def _response(self, *reports, wrappers=True):
-        payload=json.dumps({"summary":"measured","stop":False,"regressions":reports},indent=2)
+        payload=json.dumps(fixture.reviewed_payload(self,reports),indent=2)
         if wrappers:
             payload='{"event":"admitted"}\n'+payload+'\n{"event":"finished"}'
         return SimpleNamespace(returncode=0,stdout=payload)

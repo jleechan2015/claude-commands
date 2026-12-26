@@ -23,7 +23,9 @@ Prepare a private directory under `~/.local/state/autoprod/$RUN` with mission.md
 ```bash
 python3 -B "$adapter/runtime.py" arm "$RUN" --workspace "$WS" --duration 1h --started "$START"
 python3 -B "$adapter/runtime.py" status "$RUN"
+python3 -B "$adapter/runtime.py" plan "$RUN"
 python3 -B "$adapter/runtime.py" preflight "$RUN"
+python3 -B "$adapter/runtime.py" landed "$RUN"
 python3 -B "$adapter/runtime.py" smoke "$RUN"
 python3 -B "$adapter/runtime.py" resume "$RUN"
 python3 -B "$adapter/runtime.py" stop "$RUN"
@@ -31,4 +33,4 @@ python3 -B "$adapter/runtime.py" stop "$RUN"
 
 At arm time verify the coordinator's live foreground process and checkout. The adapter binds its process start time, terminal, title, repository, workspace and surface. Delivery uses only the agent inbox. No terminal keystrokes or focus changes are needed. A replaced process or different checkout needs fresh verified ownership before a new run. Preserve the current deadline and reconcile outstanding requests first. A hook queue receipt proves submission only. If the observer reports a stop, confirm actual operator withdrawal before using the stop command.
 
-Use preflight before promotion and smoke after the deployed journey check. A nonzero exit means unresolved evidence or a failed audit. Confirm the exact deployment separately. Resume only after verifying the previous monitor is gone. Check the original deadline, STOP file, immutable forecast snapshots and events.jsonl. A submitted job still needs a ready record and a scheduled wake. On a confirmed regression the coordinator receives a fixed command with the incident fingerprint. Match it to the intent and associated audit in this run. Record pickup, cause, canary, repaired revision and fresh proof. No delivery receipt establishes a fix.
+Follow [the integration procedure](integration.md) with a pinned target.json. Use plan before coding, preflight immediately before integration, landed just after the write, and smoke after a separately authorized deployment. These are explicitly called boundaries. An hourly audit cannot replace them. A nonzero exit means unresolved evidence or a failed audit. Confirm the exact deployment separately. Resume only after verifying the previous monitor is gone. Check the original deadline, STOP file, immutable forecast snapshots and events.jsonl. A submitted job still needs a ready record and a scheduled wake. On a confirmed regression the coordinator receives a fixed command with the incident fingerprint. Match it to the intent and associated audit in this run. Record pickup, cause, canary, repaired revision and fresh proof. No delivery receipt establishes a fix.

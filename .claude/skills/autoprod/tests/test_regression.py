@@ -20,6 +20,17 @@ def report(**overrides):
     return value
 
 
+def review(revision="a"*40, verdict="pass"):
+    return dict(revision=revision,verdict=verdict,proposal_ponytail="proposal-pt",
+                proposal_cs="proposal-cs",final_ponytail="final-pt",final_cs="final-cs",
+                prod_added=2,prod_deleted=1)
+
+
+def pattern(key, tag):
+    return dict(fingerprint=key,verdict="pass",related_red_ref=tag+"/red",
+                related_green_ref=tag+"/green",control_ref=tag+"/control",protected_ref=tag+"/suite")
+
+
 class Regression(unittest.TestCase):
     def test_confirmed_regression_requires_comparison_and_independent_reproduction(self):
         self.assertTrue(r.confirmed_regression(report()))
@@ -52,11 +63,17 @@ class Regression(unittest.TestCase):
                 {"event": "repair_reconciled", "fingerprint":key, "outcome":"completed"}]
         recovered = report(
             verdict="not_confirmed",
+            pattern=pattern(key, "sibling"),
             current_evidence_ref="current-green",
             reproduction={"result": "not_reproduced", "evidence_ref": "repro-green"},
             recommendation=None,
         )
         self.assertTrue(r.verified_recovery(recovered, rows, key))
+        for bad in (None, {}, {"verdict":"fail"}, {"fingerprint":"wrong"},
+                    {"related_red_ref":"current-green"}, {"control_ref":"sibling/suite"}):
+            amended=dict(recovered,pattern=(recovered["pattern"]|bad if bad else bad))
+            self.assertFalse(r.verified_recovery(amended,rows,key))
+        self.assertFalse(r.verified_recovery(recovered,rows[:-1]+[dict(rows[-1],outcome="not_delivered")],key))
         self.assertFalse(r.verified_recovery(report(verdict="insufficient_evidence"), rows, key))
         self.assertFalse(r.verified_recovery(report(
             verdict="not_confirmed",

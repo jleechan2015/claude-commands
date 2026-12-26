@@ -44,6 +44,28 @@ def should_dispatch_fix(rows, key):
                           or log[-1].get("outcome") == "not_delivered")
 
 
+# Operator contract: require both design reviews and proof of the whole failure pattern.
+REVIEWS = ("proposal_ponytail", "proposal_cs", "final_ponytail", "final_cs")
+PATTERN = ("related_red_ref", "related_green_ref", "control_ref", "protected_ref")
+OBSERVATIONS = ("current_evidence_ref", "evidence_ref", *PATTERN)
+
+
+def distinct(values):
+    return all(isinstance(v, str) and v and v == v.strip() for v in values) and len(set(values)) == len(values)
+
+
+def reviewed(result, target):
+    q = result.get("quality")
+    if not isinstance(q, dict) or q.get("verdict") != "pass" or not isinstance(target, dict):
+        return False
+    deployment = target.get("deployment")
+    revision = target.get("source") if deployment is None else (
+        deployment.get("candidate") if isinstance(deployment, dict) else None)
+    return (isinstance(revision, str) and bool(revision.strip()) and q.get("revision") == revision
+            and distinct([q.get(k) for k in REVIEWS])
+            and all(type(q.get(k)) is int and q[k] >= 0 for k in ("prod_added", "prod_deleted")))
+
+
 def references(items):
     """Recognize evidence fields independently of the surrounding schema."""
     if isinstance(items, list):
@@ -51,7 +73,7 @@ def references(items):
             yield from references(item)
     elif isinstance(items, dict):
         for key,value in items.items():
-            if key in ('current_evidence_ref','evidence_ref') and isinstance(value,str) and value.strip():
+            if key in OBSERVATIONS and isinstance(value,str) and value.strip():
                 yield value.strip()
             else:
                 yield from references(value)
@@ -73,10 +95,17 @@ def verified_recovery(reg, rows, key):
             and reg.get("recommendation") is None):
         return False
     log = attempts(rows, key)
-    return bool(log and log[-1]["event"] == "repair_reconciled" and fresh(reg, rows))
+    proof = reg.get("pattern")
+    if not (log and log[-1]["event"] == "repair_reconciled" and log[-1].get("outcome") == "completed"
+            and isinstance(proof, dict) and proof.get("fingerprint") == key and proof.get("verdict") == "pass"):
+        return False
+    refs = [proof.get(k) for k in PATTERN]
+    return (distinct(refs + [reg["baseline_evidence_ref"],reg["current_evidence_ref"],
+                             reg["reproduction"]["evidence_ref"]])
+            and not any(row.get("evidence") in refs for row in log) and fresh(reg, rows))
 
 
-def handle(reg, rows, emit, send, run=""):
+def handle(reg, rows, emit, send, run="", *, review_ok=False):
     red = confirmed_regression(reg)
     green = (evidence(reg, "not_reproduced") and reg.get("verdict") == "not_confirmed"
              and reg.get("recommendation") is None)
@@ -91,7 +120,7 @@ def handle(reg, rows, emit, send, run=""):
     if green:
         if not log:
             return "no regression"
-        if not verified_recovery(reg, rows, key):
+        if not review_ok or not verified_recovery(reg, rows, key):
             return "unresolved incident"
         emit("regression_recovery_verified", **fields)
         return "recovery verified"

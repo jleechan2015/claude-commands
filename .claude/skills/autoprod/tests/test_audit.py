@@ -11,13 +11,22 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import runtime
 import delivery
-from test_regression import report
+from test_regression import report, review, pattern
 
 
 def green():
     return report(verdict="not_confirmed", recommendation=None,
                   current_evidence_ref="new-pass",
                   reproduction={"result":"not_reproduced","evidence_ref":"new-verification"})
+
+
+def reviewed_payload(case, items):
+    keys={r["journey_id"]:r["fingerprint"] for r in case.events("harness_fix_intent")}
+    def add_proof(item):
+        if isinstance(item,dict) and item.get("verdict")=="not_confirmed" and item.get("journey_id") in keys:
+            return dict(item,pattern=pattern(keys[item["journey_id"]],item["current_evidence_ref"]))
+        return item
+    return dict(summary="measured", steer="", stop=False, quality=review(), regressions=list(map(add_proof,items)))
 
 
 class Audit(unittest.TestCase):
@@ -38,7 +47,7 @@ class Audit(unittest.TestCase):
         runtime.save(self.base/"forecast.json", {"outcomes":["original"]})
 
     def audit(self, *cases, slot=1, stop=False):
-        payload = dict(summary="measured", steer="", stop=stop, regressions=cases)
+        payload = dict(reviewed_payload(self,cases),stop=stop)
         result = SimpleNamespace(returncode=0, stdout=json.dumps(payload))
         with patch.object(runtime,"lookup",return_value={}), patch.object(runtime,"notify"), \
              patch.object(runtime.sp,"run",return_value=result):

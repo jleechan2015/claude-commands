@@ -3,6 +3,7 @@
 import argparse, fcntl, json, os, re, runpy, subprocess as sp, sys, time
 from pathlib import Path
 import roles
+from integration import STEPS
 from delivery import active, dispatch, endpoint, history, lookup, notify, reconcile, registry, replay_pending, utc, write_event
 from resources import admission, budget, cmd
 from roles import read, save
@@ -131,7 +132,7 @@ def boundary(base,c,kind):
 
 def main(stack):
     p=argparse.ArgumentParser()
-    p.add_argument('action',choices=['arm','serve','status','stop','resume','preflight','smoke'])
+    p.add_argument('action',choices=['arm','serve','status','stop','resume',*STEPS])
     p.add_argument('run')
     p.add_argument('--workspace'); p.add_argument('--duration'); p.add_argument('--started',type=int)
     p.add_argument('--resuming', action='store_true')
@@ -160,7 +161,7 @@ def main(stack):
     c=read(path)
     if args.action=='status':print(json.dumps([c,history(base)[-4:]]));return
     if args.action=='stop':(base/'STOP').touch();return
-    if args.action in ('preflight','smoke'):
+    if args.action in STEPS:
         os.chdir(c['repo'])
         status=boundary(base,c,args.action)
         if not active(base,c):status='expired'

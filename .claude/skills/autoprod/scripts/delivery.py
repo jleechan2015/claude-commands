@@ -6,7 +6,7 @@ import subprocess as sp
 import time
 from datetime import datetime, timezone
 
-import regression
+import integration, regression
 import roles
 from resources import cmd
 from journal import write_event, write_events, history
@@ -166,8 +166,8 @@ def dispatch(base,c,slot,result,finish=None):
 def apply_batch(base,c,batch,replay=False,finish=None):
     result=batch['report']
     slot=batch['slot']
-    statuses=[]
-    staged=[]
+    statuses,staged=[],[]
+    reviewed=regression.reviewed(result,batch.get("target"))
     run=[str(base.resolve()), c.get('uuid'), c.get('started'), c.get('endpoint')]
     def emit(event,**fields):
         row=dict(event=event,slot=slot,batch=batch['batch'],**fields)
@@ -182,18 +182,18 @@ def apply_batch(base,c,batch,replay=False,finish=None):
             if any(x.get('batch')==batch['batch'] and x.get('journey_id')==report['journey_id']
                    and x.get('event')=='harness_fix_intent' for x in history(base)):continue
         statuses.append(regression.handle(report,history(base),emit,
-                         lambda key:send_repair(base,c,key),run))
-    status='clear'
+                         lambda key:send_repair(base,c,key),run,review_ok=reviewed))
+    status=integration.problem(batch,history(base),reviewed) or 'clear'
     if pending(history(base)+staged):status='pending repair: '+', '.join(statuses)
     elif not all(x in ('no regression','recovery verified') for x in statuses):status='insufficient evidence'
-    elif not replay and result.get('steer'):
+    elif not replay and status=='clear' and result.get('steer'):
         note='Review the latest audit in events.jsonl and reconcile the next action for slot '+str(slot)+'.'
         sent=steer(base,c,note)
         write_event(base,'steering',slot=slot,status=sent)
         if sent=='identity changed':raise RuntimeError('coordinator changed during dispatch')
     if finish:finish(status)
     if not active(base,c):return 'expired'
-    staged.append(dict(event='audit',**batch))
+    staged.append(dict(event='audit',status=status if not replay else 'replayed',**batch))
     if finish:staged.append(dict(event='delivery',slot=slot,status=status))
     write_events(base,staged,c.get('before_effect'))
     return status
