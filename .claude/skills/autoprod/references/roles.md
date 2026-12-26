@@ -1,0 +1,32 @@
+# Workspace role discovery
+
+Use the current environment's documented interface to inspect the exact workspace and existing role assignments. Never infer the active workspace from focus or guess a host, checkout or surface. Reuse verified workers where their current assignments permit; pass both exact role identities when the interface requires them. Do not overwrite drafts or unrelated work.
+
+Before creating a role, verify that it is missing, the caller is authorized to create it, and the new role can be bound to the correct repository and disjoint write scope. After creation, inspect again and confirm identity, repository and assignment. Creation is not proof of readiness or task acceptance. A role is working only after a fresh task-specific action and inspectable output.
+
+Keep one integration writer and one writer for automatic harness recovery. Reviewers are read-only. If the workspace interface or role state is unavailable or ambiguous, report the exact prerequisite and continue independent work; do not create a guessed replacement.
+
+## Running the provided adapter
+
+The optional CLI needs Python 3.10 or newer, a POSIX host with file locks, git, cmux, an authenticated Codex CLI, GNU timeout, and diskm with a mounted Scratch volume. Resource probes support macOS and Linux. Run it from the target checkout using the installed scripts directory. macOS uses a temporary user launchd job. Linux keeps the calling process in the foreground under the existing supervisor. If a prerequisite is missing, report which and keep the same protocol in the active team without claiming an unattended monitor.
+
+For an authorized one-hour run, set WS and SF from the actual workspace and calling surface. Set RUN to a unique identifier. Inspect before using --ensure. The latter reuses verified roles and needs explicit, trusted --coordinator-command or --designer-command for each missing role. Use both title flags for custom titles. Keep the caller independent when assigning the designer. Recheck both roles and their repository after creation. Never build a command from the goal text.
+
+```bash
+adapter="${CLAUDE_HOME:-$HOME/.claude}/skills/autoprod/scripts"
+python3 -B "$adapter/roles.py" inspect --workspace "$WS" --caller "$SF"
+python3 -B "$adapter/roles.py" inspect --workspace "$WS" --caller "$SF" --ensure
+```
+
+Prepare a private directory under `~/.local/state/autoprod/$RUN` with mission.md, roadmap.md and forecast.json. Document authority, owners, original start and UTC end, verification procedures, baseline and current evidence for each protected journey, and exclusions. Supply START as the original Unix epoch in seconds. A running coordinator reads that mission instead of arming a second monitor. Use only the command that matches the current phase.
+
+```bash
+python3 -B "$adapter/runtime.py" arm "$RUN" --workspace "$WS" --duration 1h --started "$START"
+python3 -B "$adapter/runtime.py" status "$RUN"
+python3 -B "$adapter/runtime.py" preflight "$RUN"
+python3 -B "$adapter/runtime.py" smoke "$RUN"
+python3 -B "$adapter/runtime.py" resume "$RUN"
+python3 -B "$adapter/runtime.py" stop "$RUN"
+```
+
+Use preflight before promotion and smoke after the deployed journey check. A nonzero exit means unresolved evidence or a failed audit. Confirm the exact deployment separately. Resume only after verifying the previous monitor is gone. Check the original deadline, STOP file, immutable forecast snapshots and events.jsonl. A submitted job still needs a ready record and a scheduled wake. On a confirmed regression the coordinator receives a fixed command with the incident fingerprint. Match it to the intent and associated audit in this run. Record pickup, cause, canary, repaired revision and fresh proof. No delivery receipt establishes a fix.
