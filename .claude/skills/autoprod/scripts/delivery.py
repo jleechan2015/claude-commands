@@ -128,7 +128,7 @@ def replay_pending(base,c):
     for r in rows:
         if r.get('event')=='batch' and r['batch'] not in done:
             if r.get('target')!=c.get('proof_target'):
-                write_event(base,'rejected',slot=r['slot'],references=list(regression.references(r['report'])),batch=r['batch'])
+                write_event(base,'rejected',slot=r['slot'],references=list(regression.references(r['report'])),batch=r['batch'],protected=r['protected'])
                 continue
             if not active(base,c) or registry(base)!=r['protected']:
                 raise RuntimeError('resolve interrupted audit against its registered baselines')
@@ -139,7 +139,7 @@ def dispatch(base,c,slot,result,finish=None):
     reports=result.get('regressions')
     refs=list(regression.references(result))
     def reject(reason):
-        write_event(base,'rejected',slot=slot,references=refs)
+        write_event(base,'rejected',slot=slot,references=refs,protected=registry(base))
         return reason
     if not active(base,c):return reject('expired')
     if result.get('stop') is True:return reject('stop reported')
@@ -164,7 +164,7 @@ def apply_batch(base,c,batch,replay=False,finish=None):
     slot=batch['slot']
     conflict=integration.conflict(batch,history(base))
     if conflict:
-        write_event(base,'rejected',slot=slot,batch=batch['batch'],references=list(regression.references(result)))
+        write_event(base,'rejected',slot=slot,batch=batch['batch'],references=list(regression.references(result)),protected=batch['protected'])
         return conflict
     statuses,staged=[],[]
     reviewed=regression.reviewed(result,batch.get("target"))

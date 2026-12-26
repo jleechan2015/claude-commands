@@ -1,14 +1,8 @@
 """Check separate policy, readiness and authority receipts at each delivery step."""
-import re
-
-from regression import distinct, fresh, independent
+from regression import distinct, fresh, independent, git_id as revision
 
 STEPS = ("plan", "preflight", "landed", "smoke")
 SCOPE = ("base", "route", "requires_human", "policy_ref", "scope_ref")
-
-
-def revision(value):
-    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", value)
 
 
 def previous(rows, step):
@@ -27,6 +21,13 @@ def conflict(batch, rows):
     """No repair or clearance can rely on contradictory target or evidence identities."""
     target = (batch.get("target") or {}).get("deployment")
     report = batch["report"]
+    quality = report.get("quality")
+    subject = target.get("candidate") if isinstance(target,dict) else None
+    if subject is None:
+        subject = (batch.get("target") or {}).get("source")
+    if isinstance(quality,dict) and "revision" in quality and (
+            not revision(subject) or quality["revision"] != subject):
+        return "contradictory review revision"
     if not independent(batch, rows):
         return "conflicting evidence roles"
     if "integration" in report:
@@ -54,6 +55,10 @@ def conflict(batch, rows):
 def problem(batch, rows, reviewed):
     step = batch["slot"]
     if step not in STEPS:
+        last = next((r for r in reversed(rows) if r.get("slot") == "landed"
+                     and r.get("event") in ("boundary_started","batch","audit","rejected")), None)
+        if last and last.get("status") != "clear":
+            return "unresolved landing"
         return None
     if "integration" not in batch["report"]:
         return "missing integration audit"

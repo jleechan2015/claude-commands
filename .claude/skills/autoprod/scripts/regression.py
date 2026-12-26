@@ -1,6 +1,7 @@
 """Evaluate incident eligibility against a durable, per-run audit journal."""
 import hashlib
 import json
+import re
 
 
 def evidence(reg, result):
@@ -62,6 +63,10 @@ def distinct(values):
     return all(isinstance(v, str) and v and v == v.strip() for v in values) and len(set(values)) == len(values)
 
 
+def git_id(value):
+    return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", value)
+
+
 def reviewed(result, target):
     q = result.get("quality")
     if not isinstance(q, dict) or q.get("verdict") != "pass" or not isinstance(target, dict):
@@ -69,7 +74,7 @@ def reviewed(result, target):
     deployment = target.get("deployment")
     revision = target.get("source") if deployment is None else (
         deployment.get("candidate") if isinstance(deployment, dict) else None)
-    return (isinstance(revision, str) and bool(revision.strip()) and q.get("revision") == revision
+    return (git_id(revision) and q.get("revision") == revision
             and distinct([q.get(k) for k in REVIEWS])
             and all(type(q.get(k)) is int and q[k] >= 0 for k in ("prod_added", "prod_deleted")))
 
@@ -93,12 +98,14 @@ def fixed_refs(batch):
     quality = batch.get("report", {}).get("quality")
     fields = {"baseline:" + k: v for k,v in batch.get("protected", {}).items()}
     if isinstance(quality, dict):
-        fields.update((k, quality.get(k)) for k in REVIEWS)
+        for k in REVIEWS:
+            fields[(k, quality.get("revision") if k.startswith("final_") else None)] = quality.get(k)
     if isinstance(target, dict):
         fields.update((k, target.get(k)) for k in ("scope_ref", "policy_ref"))
         for k in ("authority", "readiness"):
             if isinstance(target.get(k), dict):
-                fields[k] = target[k].get("ref")
+                receipt = target[k]
+                fields[json.dumps([k, receipt.get("kind"), receipt.get("revision")])] = receipt.get("ref")
     return {k:v.strip() for k,v in fields.items() if isinstance(v,str) and v.strip()}
 
 
@@ -108,7 +115,7 @@ def independent(batch, rows):
     if len(current) != len(fields) or current.intersection(references(batch["report"])):
         return False
     # A bad observation cannot invalidate a previously pinned baseline or policy.
-    pinned = {ref:name for row in rows if row.get("event") == "audit"
+    pinned = {ref:name for row in rows if row.get("event") in ("audit","rejected")
               for name,ref in fixed_refs(row).items()}
     if any(pinned.get(ref, name) != name for name,ref in fields.items()):
         return False
@@ -125,7 +132,8 @@ def fresh(reg, rows):
                 return False
             if current.intersection(references(row.get("report",{}))):
                 return False
-        if row.get("event") == "rejected" and current.intersection(row["references"]):
+        if row.get("event") == "rejected" and (current.intersection(row["references"])
+                or current.intersection(row.get("protected", {}).values())):
             return False
     return True
 

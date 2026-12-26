@@ -7,7 +7,7 @@ from integration import STEPS
 from delivery import active, dispatch, endpoint, history, lookup, notify, reconcile, registry, replay_pending, utc, write_event
 from resources import admission, budget, cmd
 from roles import read, save
-from observations import inventory, verified, binding, source_revision, reject_output
+from observations import inventory, verified, binding, source_revision, reject_output, consumed, check_receipts
 
 home=Path.home()
 here=Path(__file__).resolve()
@@ -56,13 +56,17 @@ def check(base,c,slot,*,admit=False):
         with roles.ownership(base,c) as epoch:
             check_endpoint(c)
             snapshot=binding(base,c,source_revision)
+            receipts=consumed(base)
             def validate():
+                check_receipts(base,receipts)
                 check_endpoint(c)
                 if binding(base,c,source_revision)!=snapshot:raise RuntimeError('audit inputs changed')
                 if not active(base,c):raise RuntimeError('inactive run')
             c=dict(c,proof_target=snapshot,before_effect=validate)
+            check_receipts(base,receipts)
             replay_pending(base,c)
             reconcile(base)
+            receipts=consumed(base)
         return observe(base,c,slot,epoch)
 
 def observe(base,c,slot,epoch):

@@ -5,6 +5,7 @@ import roles
 from regression import OBSERVATIONS
 from resources import cmd
 from delivery import registry, write_event
+from journal import history
 
 def objects(text,hook):
     decoder=json.JSONDecoder(object_pairs_hook=hook)
@@ -50,7 +51,7 @@ def inventory(base):
 @contextmanager
 def verified(base,c,slot,response,initial,epoch,check_endpoint):
     """Keep ownership during application. Only pre-acceptance errors reject evidence."""
-    accepted=False
+    before=len(history(base))
     try:
         if response.returncode:raise RuntimeError('leased observer exit '+str(response.returncode))
         result=parse_reply(response.stdout)
@@ -58,22 +59,49 @@ def verified(base,c,slot,response,initial,epoch,check_endpoint):
             if owner!=epoch:raise RuntimeError('different run owns workspace')
             check_endpoint(c)
             if inventory(base)!=initial:raise RuntimeError('baselines changed while observing')
-            accepted=True
             yield result
     finally:
-        if not accepted:reject_output(base,slot,response.stdout)
+        # Until a durable batch owns these references, an interrupted acquisition consumes them.
+        if not any(r.get("event") in ("batch","rejected") and r.get("slot")==slot
+                   for r in history(base)[before:]):
+            reject_output(base,slot,response.stdout)
+
+
+def consumed(base):
+    """Snapshot outside the journal lock. Final validation only reads operator files."""
+    pending={}
+    for row in history(base):
+        key=row.get("fingerprint")
+        if row.get("event")=="repair_reconciled":
+            pending[key]=row
+        elif row.get("event") in ("harness_fix_intent","regression_recovery_verified"):
+            pending.pop(key,None)
+    return pending
+
+
+def check_receipts(base, pending):
+    for key,row in pending.items():
+        path=base/"reconciled"/(key+".json")
+        receipt=roles.read(path) if path.is_file() and not path.is_symlink() else None
+        if (not isinstance(receipt,dict) or type(receipt.get("attempt")) is not int
+                or any(receipt.get(k)!=row[k] for k in ("attempt","outcome","evidence","fingerprint"))):
+            raise RuntimeError("reconciled receipt changed")
 
 
 def reject_output(base,slot,text):
     if isinstance(text,bytes):text=text.decode("utf-8",errors="replace")
     refs=[]
-    def collect(pairs):
-        refs.extend(v.strip() for k,v in pairs if k in OBSERVATIONS and isinstance(v,str))
-    # Even a malformed wrapper must not hide a complete inner observation.
-    decoder=json.JSONDecoder(object_pairs_hook=collect)
-    start=text.find('{')
+    # Read complete JSON string pairs even if the enclosing report was cut short.
+    decoder=json.JSONDecoder()
+    start=text.find('"')
     while start>=0:
-        try:_,end=decoder.raw_decode(text,start)
-        except ValueError:end=start+1
-        start=text.find('{',end)
-    write_event(base,'rejected',slot=slot,references=refs)
+        try:
+            key,end=decoder.raw_decode(text,start)
+            tail=text[end:].lstrip()
+            if key in OBSERVATIONS and tail.startswith(':'):
+                value,_=decoder.raw_decode(tail[1:].lstrip())
+                if isinstance(value,str):refs.append(value.strip())
+        except ValueError:
+            end=start+1
+        start=text.find('"',end)
+    write_event(base,'rejected',slot=slot,references=refs,protected=registry(base))

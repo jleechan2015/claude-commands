@@ -32,6 +32,7 @@ class Integration(unittest.TestCase):
         proof = {k:v for k,v in target.items() if k not in ("authority","readiness")}
         payload.update(quality=review() | dict(prod_added=54, prod_deleted=56),
                        integration=dict(proof, verdict="pass", ref="observation-"+tag))
+        if slot=="plan":payload.pop("quality")
         payload.update(changes)
         response = SimpleNamespace(returncode=0, stdout=json.dumps(payload))
         with patch.object(runtime, "lookup", return_value={}), patch.object(runtime, "notify"), \
@@ -65,6 +66,11 @@ class Integration(unittest.TestCase):
                 wrong=dict(FAST,landed=OTHER)
                 self.assertNotEqual(self.check("landed",wrong),"clear")
                 self.assertNotEqual(self.check(slot,wrong),"clear")
+                self.assertNotEqual(self.check(slot,FAST),"clear")
+                runtime.save(self.base/"target.json",{})
+                self.assertNotEqual(fixture.Audit.audit(self,fixture.green() | dict(current_evidence_ref="removed",
+                    reproduction=dict(result="not_reproduced",evidence_ref="removed-check")),slot=slot),"clear")
+                (self.base/"target.json").rename(self.base/"prior.json")
                 self.assertNotEqual(fixture.Audit.audit(self,fixture.green(),slot=slot),"clear")
                 self.assertFalse(self.events("regression_recovery_verified"))
                 self.assertEqual(self.check("landed",dict(FAST,landed=HEAD)),"clear")
@@ -89,6 +95,7 @@ class Integration(unittest.TestCase):
         for stage, target, after in (("plan", DIRECT, "preflight"), ("preflight", FAST, "landed"), ("landed", landed, "smoke")):
             for failure in ("admission", "endpoint", "observer"):
                 with self.subTest(stage=stage, failure=failure):
+                    self.setUp()
                     self.assertEqual(self.check("plan", DIRECT), "clear")
                     if stage != "plan":
                         self.assertEqual(self.check("preflight", FAST), "clear")
