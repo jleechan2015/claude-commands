@@ -51,13 +51,14 @@ def history(base):
         lock.close()
 
 
-def _replace(path, content):
+def _replace(path, content, before_commit=None):
     fd, name = tempfile.mkstemp(prefix=".events-", dir=path.parent)
     try:
         with os.fdopen(fd, "wb") as stream:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
+        if before_commit:before_commit()
         os.replace(name, path)
         directory = os.open(path.parent, os.O_RDONLY)
         try:
@@ -69,7 +70,7 @@ def _replace(path, content):
             os.unlink(name)
 
 
-def write_events(base, records):
+def write_events(base, records, before_commit=None):
     lock = _lock(base)
     try:
         path = Path(base) / "events.jsonl"
@@ -91,7 +92,7 @@ def write_events(base, records):
                 raise ValueError("utc is assigned by the journal")
             suffix.extend((json.dumps(dict(utc=utc(), **record), separators=(",", ":")) + "\n").encode())
         if suffix != (path.read_bytes() if path.exists() else b""):
-            _replace(path, bytes(suffix))
+            _replace(path, bytes(suffix), before_commit)
         return rows
     finally:
         lock.close()

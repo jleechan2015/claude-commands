@@ -27,6 +27,9 @@ class Audit(unittest.TestCase):
         self.base = Path(case.name)/"run"
         self.config = dict(repo=case.name, workspace="w", uuid="w", started=1, until=time.time()+500)
         self.config["endpoint"]=dict(surface="s",process="agent",repo="repo")
+        source=patch.object(runtime,'source_revision',return_value='a'*40)
+        source.start()
+        self.addCleanup(source.stop)
         binding=patch.object(runtime, "endpoint",return_value=self.config["endpoint"])
         binding.start()
         self.addCleanup(binding.stop)

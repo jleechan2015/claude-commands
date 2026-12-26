@@ -6,7 +6,7 @@ import roles
 from delivery import active, dispatch, endpoint, history, lookup, notify, reconcile, registry, replay_pending, utc, write_event
 from resources import admission, budget, cmd
 from roles import read, save
-from observations import inventory, verified
+from observations import inventory, verified, binding, source_revision
 
 home=Path.home()
 here=Path(__file__).resolve()
@@ -52,6 +52,12 @@ def check(base,c,slot):
         if not active(base,c):return 'expired'
         with roles.ownership(base,c) as epoch:
             check_endpoint(c)
+            snapshot=binding(base,c,source_revision)
+            def validate():
+                check_endpoint(c)
+                if binding(base,c,source_revision)!=snapshot:raise RuntimeError('audit inputs changed')
+                if not active(base,c):raise RuntimeError('inactive run')
+            c=dict(c,proof_target=snapshot,before_effect=validate)
             replay_pending(base,c)
             reconcile(base)
         return observe(base,c,slot,epoch)
@@ -61,6 +67,7 @@ def observe(base,c,slot,epoch):
     initial=inventory(base)
     prompt=(here.parents[1]/'references/auditor.md').read_text()
     prompt+=f"\nRun directory {base}, UTC deadline {utc(c['until'])}, slot {slot}, workspace {c['workspace']}, IDs {refs}. Read run.json, mission.md, roadmap.md, journeys.json and its protected baselines, and events.jsonl including open incidents. Inspect current evidence and reproduce regressions independently."
+    prompt+=f" Pinned input: {json.dumps(c['proof_target'])}. Confirm the target revision from actual evidence. Do not treat current working files as a verified deployment. Read any current captures identified in the baseline records."
     freeze(base,slot)
     seconds=min(900,int(c['until']-time.time())-45)
     if seconds<1 or not active(base,c):return 'expired'
@@ -68,14 +75,14 @@ def observe(base,c,slot,epoch):
     shell='set -eu; timeout -k 10s "$1" codex exec --ephemeral --sandbox read-only -C "$PWD" -o "$OUTPUT_ROOT/result" - >/dev/null 2>"$OUTPUT_ROOT/diagnostic"; cat "$OUTPUT_ROOT/result"'
     p=sp.run(['diskm','run','--repo',c['repo'],'--purpose','autoprod-hour','--kind','build',
               '--budget-bytes',str(budget),'--','bash','-c',shell,'_',str(seconds)],input=prompt,text=True,capture_output=True,timeout=seconds+35)
-    with verified(base,c,slot,p,initial,epoch,check_endpoint) as result:
+    with verified(base,c,slot,p,initial,epoch,lambda _:c['before_effect']()) as result:
         def finish(status):
             # Notification announces a pending check, never pre-authorizes a release.
             notify(base,c,'Audit in progress. Check the committed result in events.jsonl.',status!='clear')
             check_endpoint(c)
             if inventory(base)!=initial:raise RuntimeError('baselines changed during dispatch')
         status=dispatch(base,c,slot,result,finish)
-        if status not in ('clear','expired') and active(base,c):
+        if status not in {'clear','expired'} and active(base,c):
             notify(base,c,'Audit requires attention: '+status,True)
         return status if active(base,c) else 'expired'
 

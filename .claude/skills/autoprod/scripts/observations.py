@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json
 import roles
+from resources import cmd
 from delivery import registry, write_event
 
 def objects(text,hook):
@@ -23,6 +24,17 @@ def parse_reply(text):
     if len(replies)!=1 or not isinstance(replies[0].get('summary'),str):
         raise ValueError('expected exactly one audit report')
     return replies[0]
+
+
+def source_revision(c):
+    return cmd('git','-C',c['repo'],'rev-parse','--verify','HEAD')
+
+
+def binding(base,c,revision):
+    target=base/'target.json'
+    deployment=roles.read(target) if target.exists() else None
+    stamp=inventory(base)
+    return dict(source=revision(c),deployment=deployment,inventory=list(stamp) if stamp else None)
 
 
 def inventory(base):

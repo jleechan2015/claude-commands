@@ -67,6 +67,9 @@ def steer(base,c,msg,*,repair=False):
         return 'identity changed'
     if not active(base,c):return 'no send'
     write_event(base,'sending',intent=msg)
+    if not active(base,c):return 'no send'
+    if c.get('before_effect'):c['before_effect']()
+    if not active(base,c):return 'no send'
     # Never inject keys. A queued message may still execute even after a client timeout.
     target=bound['surface']
     try:
@@ -125,12 +128,15 @@ def send_repair(base,c,key):
 def replay_pending(base,c):
     """Recover a validated batch interrupted between observation and dispatch."""
     rows=history(base)
-    done={r.get('batch') for r in rows if r.get('event')=='audit'}
+    done={r.get('batch') for r in rows if r.get('event') in ('audit','rejected')}
     for r in rows:
         if r.get('event')=='batch' and r['batch'] not in done:
+            if r.get('target')!=c.get('proof_target'):
+                write_event(base,'rejected',slot=r['slot'],references=list(regression.references(r['report'])),batch=r['batch'])
+                continue
             if not active(base,c) or registry(base)!=r['protected']:
                 raise RuntimeError('resolve interrupted audit against its registered baselines')
-            data={k:r[k] for k in ('slot','report','batch','protected')}
+            data={k:r[k] for k in ('slot','report','batch','protected','target')}
             apply_batch(base,c,data,replay=True)
 
 def dispatch(base,c,slot,result,finish=None):
@@ -153,7 +159,7 @@ def dispatch(base,c,slot,result,finish=None):
     if not opened.keys()<=protected.keys() or set(by_id)!=set(protected) or any(by_id[k].get('baseline_evidence_ref')!=v
             or opened.get(k,v)!=v for k,v in protected.items()):
         return reject('pending baseline mismatch')
-    batch=dict(slot=slot,report=result,batch=os.urandom(16).hex(),protected=protected)
+    batch=dict(slot=slot,report=result,target=c.get('proof_target'),batch=os.urandom(16).hex(),protected=protected)
     write_event(base,'batch',**batch)
     return apply_batch(base,c,batch,finish=finish)
 
@@ -169,6 +175,7 @@ def apply_batch(base,c,batch,replay=False,finish=None):
         else:write_event(base,**row)
     for report in result['regressions']:
         if not active(base,c):raise RuntimeError('run expired during audit')
+        if c.get('before_effect'):c['before_effect']()
         if replay:
             # No interrupted verification can close a newer incident.
             if not regression.confirmed_regression(report):continue
@@ -188,5 +195,5 @@ def apply_batch(base,c,batch,replay=False,finish=None):
     if not active(base,c):return 'expired'
     staged.append(dict(event='audit',**batch))
     if finish:staged.append(dict(event='delivery',slot=slot,status=status))
-    write_events(base,staged)
+    write_events(base,staged,c.get('before_effect'))
     return status

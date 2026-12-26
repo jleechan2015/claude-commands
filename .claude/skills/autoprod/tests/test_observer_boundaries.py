@@ -112,8 +112,8 @@ class ObserverBoundaries(unittest.TestCase):
             self.assertEqual(runtime.check(self.base, self.config, "preflight"), "expired")
 
     def test_expiry_during_steering_prevents_clear(self):
-        def expire(*args,**kwargs):
-            self.config["until"]=time.time()-1
+        def expire(base,config,*args,**kwargs):
+            config["until"]=time.time()-1
             return "no send"
         result=self._result(fixture.green())
         result.stdout=json.dumps(dict(json.loads(result.stdout),steer="review"))
