@@ -70,7 +70,7 @@ class RolesTest(unittest.TestCase):
             saved=json.loads((Path(td)/".local/state/autoprod/roles.json").read_text())
             self.assertEqual(saved["workspaces"]["uuid-w"]["coordinator"]["id"], "uuid-surface:new")
             code, out, _ = self.run_main(["--workspace", "workspace:x", "--caller", "surface:d", "--ensure", "--coordinator-title", "any new title", "--coordinator-command", "trusted"])
-            self.assertEqual(json.loads(out)["status"], "ready")
+            self.assertEqual(json.loads(out)["status"], "bound")
             self.assertEqual(len(calls), 1)
 
     def test_unrelated_new_terminal_cannot_replace_creation_receipt(self):
@@ -106,7 +106,7 @@ class RolesTest(unittest.TestCase):
         t=tree([surface("surface:c","project coord"),surface("surface:d","design studio")])
         with patch.object(roles,"tree",return_value=t):
             code,out,_=self.run_main(["--workspace","workspace:x","--caller","surface:d","--ensure","--coordinator-title","project coord"])
-        self.assertEqual(code,0); self.assertEqual(json.loads(out)["status"],"ready")
+        self.assertEqual(code,0); self.assertEqual(json.loads(out)["status"],"bound")
 
     def test_custom_pair_from_third_surface_reuses_both(self):
         t=tree([surface("c","project coord"),surface("d","project design + autoprod"),surface("x","visitor")])

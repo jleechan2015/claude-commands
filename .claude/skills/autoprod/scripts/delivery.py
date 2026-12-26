@@ -1,9 +1,6 @@
 """Bound a coordinator request to the role UUID, incident and run deadline."""
-import json
-import os
-import re
+import json, os, re, time
 import subprocess as sp
-import time
 from datetime import datetime, timezone
 
 import integration, regression
@@ -92,10 +89,9 @@ def registry(base):
     return data
 
 def reconcile(base):
-    """Import receipts before collecting observations, never during application."""
-    rows=history(base)
-    latest={r['fingerprint']:r for r in rows if r.get('event')=='harness_fix_intent'}
+    latest={r['fingerprint']:r for r in history(base) if r.get('event')=='harness_fix_intent'}
     for key in latest:
+        rows=history(base)
         log=regression.attempts(rows,key)
         if log[-1]['event']=='repair_reconciled':continue
         path=base/'reconciled'/(key+'.json')
@@ -106,6 +102,7 @@ def reconcile(base):
         attempt=latest[key]['attempt']
         if type(receipt.get('attempt'))!=int or receipt['attempt']!=attempt:continue
         if receipt.get('outcome')=='not_delivered' and regression.accepted(rows,key):continue
+        if receipt.get('outcome')=='completed' and log[-1].get('status')=='failed':continue
         proof=receipt.get('evidence')
         if (receipt.get('fingerprint')==key and receipt.get('outcome') in ('completed','not_delivered')
                 and regression.distinct([proof]) and regression.fresh({'ref':proof},rows)):
@@ -126,7 +123,6 @@ def send_repair(base,c,key):
     return 'unverified'
 
 def replay_pending(base,c):
-    """Recover a validated batch interrupted between observation and dispatch."""
     rows=history(base)
     done={r.get('batch') for r in rows if r.get('event') in ('audit','rejected')}
     for r in rows:
@@ -166,6 +162,10 @@ def dispatch(base,c,slot,result,finish=None):
 def apply_batch(base,c,batch,replay=False,finish=None):
     result=batch['report']
     slot=batch['slot']
+    conflict=integration.conflict(batch,history(base))
+    if conflict:
+        write_event(base,'rejected',slot=slot,batch=batch['batch'],references=list(regression.references(result)))
+        return conflict
     statuses,staged=[],[]
     reviewed=regression.reviewed(result,batch.get("target"))
     problem=integration.problem(batch,history(base),reviewed)

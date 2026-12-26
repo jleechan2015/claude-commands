@@ -25,6 +25,30 @@ class GuardedEffects(unittest.TestCase):
              patch.object(runtime.sp,"run",return_value=SimpleNamespace(returncode=0,stdout=payload)):
             return runtime.check(self.base,self.config,slot)
 
+    def test_timeout_consumes_even_partial_bytes_with_a_complete_report(self):
+        payload=self._response(report())
+        timeout=runtime.sp.TimeoutExpired("observer",1,output=payload.encode()+b'{"event":')
+        with patch.object(runtime,"lookup",return_value={}), patch.object(runtime.sp,"run",side_effect=timeout):
+            with self.assertRaises(runtime.sp.TimeoutExpired):
+                runtime.check(self.base,self.config,"resume")
+        with patch.object(delivery,"steer") as send:
+            self.assertNotEqual(self._check(payload),"clear")
+            send.assert_not_called()
+
+    def test_target_swap_and_restore_during_observation_invalidates_result(self):
+        from types import SimpleNamespace
+        path=self.base/"target.json"
+        runtime.save(path,dict(candidate="a"*40))
+        def replace(*args,**kwargs):
+            runtime.save(path,dict(candidate="b"*40))
+            runtime.save(path,dict(candidate="a"*40))
+            return SimpleNamespace(returncode=0,stdout=self._response(report()))
+        with patch.object(runtime,"lookup",return_value={}),patch.object(runtime.sp,"run",side_effect=replace), \
+             patch.object(delivery,"steer") as send:
+            with self.assertRaisesRegex(RuntimeError,"inputs changed"):
+                runtime.check(self.base,self.config,"resume")
+            send.assert_not_called()
+
     def test_source_change_rejects_red_and_recovery_but_unchanged_source_recovers(self):
         with patch.object(runtime,"source_revision",side_effect=["a"*40,"b"*40]), \
              patch.object(delivery,"steer") as send:

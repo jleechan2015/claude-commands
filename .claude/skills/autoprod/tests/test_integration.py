@@ -38,6 +38,51 @@ class Integration(unittest.TestCase):
              patch.object(runtime.sp, "run", return_value=response):
             return runtime.check(self.base, self.config, slot)
 
+    def test_reject_disagreement_before_repair_in_all_slots(self):
+        for slot in ("plan","preflight","landed","smoke","resume",1):
+            for failure in (dict(candidate=OTHER),dict(verdict="fail")):
+                with self.subTest(slot=slot,failure=failure):
+                    self.setUp()
+                    proof=dict(DIRECT,candidate=HEAD,verdict="pass",ref="obs") | failure
+                    with patch.object(delivery, "steer", return_value="sent") as send:
+                        self.assertNotEqual(self.check(slot,FAST,integration=proof,regressions=[report()]),"clear")
+                        send.assert_not_called()
+                        self.assertFalse(self.events("harness_fix_intent"))
+                        red=report(current_evidence_ref="second",reproduction=dict(result="reproduced",evidence_ref="second-run"))
+                        self.check(slot,FAST,quality=None,regressions=[red],
+                                   integration=dict(DIRECT,candidate=HEAD,verdict="pass",ref="valid"))
+                        self.assertEqual(send.call_count,1)
+
+    def test_scheduled_audit_cannot_erase_failed_landing(self):
+        for slot in ("resume",2):
+            with self.subTest(slot=slot):
+                self.setUp()
+                self.assertEqual(self.check("plan",DIRECT),"clear")
+                self.assertEqual(self.check("preflight",FAST),"clear")
+                with patch.object(delivery,"steer",return_value="sent"):
+                    fixture.Audit.audit(self,report())
+                fixture.Audit.reconcile(self)
+                wrong=dict(FAST,landed=OTHER)
+                self.assertNotEqual(self.check("landed",wrong),"clear")
+                self.assertNotEqual(self.check(slot,wrong),"clear")
+                self.assertNotEqual(fixture.Audit.audit(self,fixture.green(),slot=slot),"clear")
+                self.assertFalse(self.events("regression_recovery_verified"))
+                self.assertEqual(self.check("landed",dict(FAST,landed=HEAD)),"clear")
+
+    def test_authority_readiness_and_review_cannot_substitute_for_observation_or_work(self):
+        self.assertEqual(self.check("plan",PR),"clear")
+        for field in ("authority","readiness"):
+            tag=str(len(runtime.history(self.base)))
+            self.assertNotEqual(self.check("preflight",READY | {field:dict(READY[field],ref="check-"+tag)}),"clear")
+        runtime.save(self.base/"target.json",READY)
+        with patch.object(delivery,"steer",return_value="sent"):
+            fixture.Audit.audit(self,report())
+        fixture.Audit.reconcile(self)
+        work="work/verified-"+self.events("harness_fix_intent")[0]["fingerprint"]
+        self.assertNotEqual(self.check("preflight",READY,quality=review() | {"final_cs":work}),"clear")
+        self.assertFalse(self.events("regression_recovery_verified"))
+        self.assertEqual(self.check("preflight",READY),"clear")
+
     def test_interrupted_boundary_invalidates_old_decision(self):
         self.assertEqual(self.check("plan", DIRECT), "clear")
         landed = dict(FAST, landed=HEAD)

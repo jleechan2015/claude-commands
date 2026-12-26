@@ -33,9 +33,11 @@ def source_revision(c):
 
 def binding(base,c,revision):
     target=base/'target.json'
-    deployment=roles.read(target) if target.exists() else None
+    info=target.stat() if target.exists() else None
+    version=[info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns] if info else None
+    deployment=roles.read(target) if info else None
     stamp=inventory(base)
-    return dict(source=revision(c),deployment=deployment,inventory=list(stamp) if stamp else None)
+    return dict(source=revision(c),deployment=deployment,target_version=version,inventory=list(stamp) if stamp else None)
 
 
 def inventory(base):
@@ -59,16 +61,19 @@ def verified(base,c,slot,response,initial,epoch,check_endpoint):
             accepted=True
             yield result
     finally:
-        if not accepted:
-            refs=[]
-            def collect(pairs):
-                refs.extend(v.strip() for k,v in pairs if k in OBSERVATIONS and isinstance(v,str))
-            # Even a malformed wrapper must not hide a complete inner observation.
-            decoder=json.JSONDecoder(object_pairs_hook=collect)
-            text=response.stdout
-            start=text.find('{')
-            while start>=0:
-                try:_,end=decoder.raw_decode(text,start)
-                except ValueError:end=start+1
-                start=text.find('{',end)
-            write_event(base,'rejected',slot=slot,references=refs)
+        if not accepted:reject_output(base,slot,response.stdout)
+
+
+def reject_output(base,slot,text):
+    if isinstance(text,bytes):text=text.decode("utf-8",errors="replace")
+    refs=[]
+    def collect(pairs):
+        refs.extend(v.strip() for k,v in pairs if k in OBSERVATIONS and isinstance(v,str))
+    # Even a malformed wrapper must not hide a complete inner observation.
+    decoder=json.JSONDecoder(object_pairs_hook=collect)
+    start=text.find('{')
+    while start>=0:
+        try:_,end=decoder.raw_decode(text,start)
+        except ValueError:end=start+1
+        start=text.find('{',end)
+    write_event(base,'rejected',slot=slot,references=refs)

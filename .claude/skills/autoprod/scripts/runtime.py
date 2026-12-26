@@ -7,7 +7,7 @@ from integration import STEPS
 from delivery import active, dispatch, endpoint, history, lookup, notify, reconcile, registry, replay_pending, utc, write_event
 from resources import admission, budget, cmd
 from roles import read, save
-from observations import inventory, verified, binding, source_revision
+from observations import inventory, verified, binding, source_revision, reject_output
 
 home=Path.home()
 here=Path(__file__).resolve()
@@ -76,8 +76,12 @@ def observe(base,c,slot,epoch):
     if seconds<1 or not active(base,c):return 'expired'
     # Run the observer inside the leased dispatcher. Only its final JSON leaves Scratch.
     shell='set -eu; timeout -k 10s "$1" codex exec --ephemeral --sandbox read-only -C "$PWD" -o "$OUTPUT_ROOT/result" - >/dev/null 2>"$OUTPUT_ROOT/diagnostic"; cat "$OUTPUT_ROOT/result"'
-    p=sp.run(['diskm','run','--repo',c['repo'],'--purpose','autoprod-hour','--kind','build',
-              '--budget-bytes',str(budget),'--','bash','-c',shell,'_',str(seconds)],input=prompt,text=True,capture_output=True,timeout=seconds+35,cwd=c['repo'])
+    try:
+        p=sp.run(['diskm','run','--repo',c['repo'],'--purpose','autoprod-hour','--kind','build',
+                  '--budget-bytes',str(budget),'--','bash','-c',shell,'_',str(seconds)],input=prompt,text=True,capture_output=True,timeout=seconds+35,cwd=c['repo'])
+    except sp.TimeoutExpired as exc:
+        reject_output(base,slot,exc.stdout or "")
+        raise
     with verified(base,c,slot,p,initial,epoch,lambda _:c['before_effect']()) as result:
         def finish(status):
             # Notification announces a pending check, never pre-authorizes a release.

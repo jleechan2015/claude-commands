@@ -15,6 +15,40 @@ class RecoverySafety(unittest.TestCase):
     audit = fixture.Audit.audit
     reconcile = fixture.Audit.reconcile
 
+    def test_receipt_single_use_across_batch_and_restart(self):
+        for outcome in ("completed","not_delivered"):
+            for together in (True,False):
+                for reverse in (False,True):
+                    with self.subTest(outcome=outcome,together=together,reverse=reverse):
+                        self.setUp()
+                        runtime.save(self.base/"journeys.json",{"journey-a":"baseline-1","other":"baseline-2"})
+                        with patch.object(delivery,"steer",return_value="unverified"):
+                            self.audit(report(),report(journey_id="other",baseline_evidence_ref="baseline-2",
+                                current_evidence_ref="other-red",reproduction=dict(result="reproduced",evidence_ref="other-proof")))
+                        keys=[r["fingerprint"] for r in self.events("harness_fix_intent")]
+                        self.assertEqual(len(keys),2)
+                        for key in reversed(keys) if reverse else keys:
+                            runtime.save(self.base/"reconciled"/(key+".json"),dict(fingerprint=key,attempt=1,
+                                outcome=outcome,evidence="one-receipt"))
+                            if not together:delivery.reconcile(self.base)
+                        delivery.reconcile(self.base)
+                        delivery.reconcile(self.base)
+                        records=self.events("repair_reconciled")
+                        self.assertEqual(len(records),1)
+                        key=next(k for k in keys if k!=records[0]["fingerprint"])
+                        runtime.save(self.base/"reconciled"/(key+".json"),dict(fingerprint=key,attempt=1,
+                            outcome=outcome,evidence="other-receipt"))
+                        delivery.reconcile(self.base)
+                        self.assertEqual(len(self.events("repair_reconciled")),2)
+
+    def test_definitive_failure_cannot_be_reconciled_as_completed(self):
+        with patch.object(delivery,"steer",return_value="identity changed"):
+            self.audit(report())
+        self.reconcile()
+        self.assertNotEqual(self.audit(fixture.green()),"clear")
+        self.assertFalse(self.events("repair_reconciled"))
+        self.assertFalse(self.events("regression_recovery_verified"))
+
     def test_hook_acceptance_survives_interrupted_delivery(self):
         for state in ("queued","delivered","read"):
             with self.subTest(state=state):

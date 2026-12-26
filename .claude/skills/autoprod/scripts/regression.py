@@ -87,12 +87,42 @@ def references(items):
                 yield from references(value)
 
 
+def fixed_refs(batch):
+    """These receipts may persist, but never substitute for another evidence role."""
+    target = (batch.get("target") or {}).get("deployment")
+    quality = batch.get("report", {}).get("quality")
+    fields = {"baseline:" + k: v for k,v in batch.get("protected", {}).items()}
+    if isinstance(quality, dict):
+        fields.update((k, quality.get(k)) for k in REVIEWS)
+    if isinstance(target, dict):
+        fields.update((k, target.get(k)) for k in ("scope_ref", "policy_ref"))
+        for k in ("authority", "readiness"):
+            if isinstance(target.get(k), dict):
+                fields[k] = target[k].get("ref")
+    return {k:v.strip() for k,v in fields.items() if isinstance(v,str) and v.strip()}
+
+
+def independent(batch, rows):
+    fields = fixed_refs(batch)
+    current = set(fields.values())
+    if len(current) != len(fields) or current.intersection(references(batch["report"])):
+        return False
+    # A bad observation cannot invalidate a previously pinned baseline or policy.
+    pinned = {ref:name for row in rows if row.get("event") == "audit"
+              for name,ref in fixed_refs(row).items()}
+    if any(pinned.get(ref, name) != name for name,ref in fields.items()):
+        return False
+    return fresh([{"ref":ref} for ref in current if ref not in pinned], rows)
+
+
 def fresh(reg, rows):
     current = set(references([reg]))
     for row in rows:
         if row.get("event") == "repair_reconciled" and row.get("evidence") in current:
             return False
         if row.get("event") == "audit":
+            if current.intersection(fixed_refs(row).values()):
+                return False
             if current.intersection(references(row.get("report",{}))):
                 return False
         if row.get("event") == "rejected" and current.intersection(row["references"]):

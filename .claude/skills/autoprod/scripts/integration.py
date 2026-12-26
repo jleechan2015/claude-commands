@@ -1,7 +1,7 @@
 """Check separate policy, readiness and authority receipts at each delivery step."""
 import re
 
-from regression import REVIEWS, distinct, fresh
+from regression import distinct, fresh, independent
 
 STEPS = ("plan", "preflight", "landed", "smoke")
 SCOPE = ("base", "route", "requires_human", "policy_ref", "scope_ref")
@@ -23,22 +23,41 @@ def previous(rows, step):
 
 
 # User requirement: catch errors upstream and verify both sides of integration.
+def conflict(batch, rows):
+    """No repair or clearance can rely on contradictory target or evidence identities."""
+    target = (batch.get("target") or {}).get("deployment")
+    report = batch["report"]
+    if not independent(batch, rows):
+        return "conflicting evidence roles"
+    if "integration" in report:
+        proof = report["integration"]
+        if not isinstance(target, dict) or not isinstance(proof, dict) or proof.get("verdict") != "pass":
+            return "unverified integration"
+        if (target.get("route") not in ("direct","pr") or not revision(target.get("base"))
+                or type(target.get("requires_human")) is not bool
+                or proof.get("requires_human") is not target["requires_human"]
+                or any(proof.get(k) != target.get(k) for k in (*SCOPE, "candidate", "landed"))
+                or not distinct([target.get("policy_ref"), target.get("scope_ref"), proof.get("ref")])
+                or not fresh(proof, rows)):
+            return "policy, scope, revision or audit reference mismatch"
+    if isinstance(target, dict) and "landed" in target:
+        landed = target["landed"]
+        if (not revision(landed) or landed == target.get("base")
+                or (target.get("route") == "direct" and landed != target.get("candidate"))
+                or previous(rows,"preflight") != {k:v for k,v in target.items() if k != "landed"}):
+            return "unverified landing"
+        if batch["slot"] != "landed" and previous(rows,"landed") != target:
+            return "missing or changed landing audit"
+    return None
+
+
 def problem(batch, rows, reviewed):
     step = batch["slot"]
     if step not in STEPS:
         return None
-    target = (batch.get("target") or {}).get("deployment")
-    proof = batch["report"].get("integration")
-    if not isinstance(target, dict) or not isinstance(proof, dict) or proof.get("verdict") != "pass":
-        return "missing or failed integration audit"
-    if (target.get("route") not in ("direct", "pr") or not revision(target.get("base"))
-            or type(target.get("requires_human")) is not bool
-            or proof.get("requires_human") is not target["requires_human"]
-            or any(proof.get(k) != target.get(k) for k in (*SCOPE, "candidate", "landed"))):
-        return "policy, scope or revision mismatch"
-    refs = [target.get("policy_ref"), target.get("scope_ref"), proof.get("ref")]
-    if not distinct(refs) or not fresh(proof, rows):
-        return "missing or reused integration evidence"
+    if "integration" not in batch["report"]:
+        return "missing integration audit"
+    target = batch["target"]["deployment"]
     if step == "plan":
         return None
     if not reviewed:
@@ -50,24 +69,15 @@ def problem(batch, rows, reviewed):
         plan = previous(rows, "plan")
         if not plan or any(plan.get(k) != target[k] for k in SCOPE) or "landed" in target:
             return "missing or changed plan"
-        refs.extend(batch["report"]["quality"][k] for k in REVIEWS)
         grant = target.get("authority")
         allowed = ("human",) if target["requires_human"] else ("human", "standing")
         if (not isinstance(grant, dict) or grant.get("kind") not in allowed
-                or grant.get("revision") != candidate or not distinct(refs + [grant.get("ref")])):
+                or grant.get("revision") != candidate or not distinct([grant.get("ref")])):
             return "missing or mismatched integration authority"
         if target["route"] == "pr":
             stamp = target.get("readiness")
             if (not isinstance(stamp, dict) or stamp.get("stage") != "FINAL_READY"
-                    or stamp.get("revision") != candidate or not distinct(refs + [grant["ref"], stamp.get("ref")])):
+                    or stamp.get("revision") != candidate or not distinct([stamp.get("ref")])):
                 return "missing or mismatched final PR readiness"
         return None
-    landed = target.get("landed")
-    if not revision(landed) or landed == target["base"] or (target["route"] == "direct" and landed != candidate):
-        return "unexpected landed revision"
-    if step == "landed":
-        if previous(rows, "preflight") != {k:v for k,v in target.items() if k != "landed"}:
-            return "missing or changed preflight"
-    elif previous(rows, "landed") != target:
-        return "missing or changed landing audit"
-    return None
+    return None if "landed" in target else "missing landed revision"

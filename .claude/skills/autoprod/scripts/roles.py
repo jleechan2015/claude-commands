@@ -95,7 +95,7 @@ def inspect_roles(args,stack):
     commands = {"coordinator": args.coordinator_command, "designer": args.designer_command}
     result = {"workspace": {"ref": w["ref"], "id": w["id"], "title": w["title"]}, "roles": {}, "ensure_requested": args.ensure, "created": []}
     for role, matches in roles.items():
-        result["roles"][role] = {"status": "ready" if len(matches) == 1 else "missing" if not matches else "ambiguous", "surfaces": [s["ref"] for s in matches]}
+        result["roles"][role] = {"status": "bound" if len(matches) == 1 else "missing" if not matches else "ambiguous", "surfaces": [s["ref"] for s in matches]}
     if args.ensure:
         if any(v["status"] == "ambiguous" for v in result["roles"].values()):
             raise ValueError("role match is ambiguous; refusing to create")
@@ -123,11 +123,11 @@ def inspect_roles(args,stack):
                 raise RuntimeError("created surface cannot be uniquely rebound by new ref and UUID")
             saved[role] = {"ref": fresh[0]["ref"], "id": fresh[0]["id"]}
             save(state_path, state)
-            result["roles"][role] = {"status": "ready", "surfaces": [fresh[0]["ref"]]}
+            result["roles"][role] = {"status": "bound", "surfaces": [fresh[0]["ref"]]}
             result["created"].append({"role": role, "ref": fresh[0]["ref"], "id": fresh[0]["id"], "focus": False})
             surfaces = after_surfaces
         save(state_path, state)
-        result["status"] = "created" if result["created"] else "ready"
+        result["status"] = "created" if result["created"] else "bound"
     print(json.dumps(result, sort_keys=True))
     return 0
 
