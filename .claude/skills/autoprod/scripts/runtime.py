@@ -3,7 +3,7 @@
 import argparse, fcntl, json, os, re, runpy, subprocess as sp, sys, time
 from pathlib import Path
 import roles
-from delivery import active, dispatch, endpoint, history, lookup, notify, utc, write_event
+from delivery import active, dispatch, endpoint, history, lookup, notify, reconcile, registry, replay_pending, utc, write_event
 from resources import admission, budget, cmd
 from roles import read, save
 
@@ -39,15 +39,37 @@ def freeze(base,slot):
     if source.is_file():save(dest,read(source))
     else:write_event(base,'missing_forecast',slot=slot)
 
+def unique_values(pairs):
+    if len(dict(pairs))!=len(pairs):raise ValueError("duplicate JSON keys")
+    return dict(pairs)
+
+def parse_reply(text):
+    # The lease may emit lifecycle records around the single observer answer.
+    replies=[]
+    for line in text.splitlines():
+        if not line.strip():continue
+        data=json.loads(line,object_pairs_hook=unique_values)
+        if not isinstance(data,dict):raise ValueError('invalid observer output')
+        if data.get('event') in ('admitted','finished') and 'regressions' not in data and 'summary' not in data:
+            continue
+        replies.append(data)
+    if len(replies)!=1 or not isinstance(replies[0].get('summary'),str):
+        raise ValueError('expected exactly one audit report')
+    return replies[0]
+
 def check(base,c,slot):
     # Obtain observations inside the same lock as the decision. A slow earlier
     # verification can never arrive after a newer dispatch for this run.
     with (base/'audit.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
+        if not active(base,c):return 'expired'
+        replay_pending(base,c)
+        reconcile(base)
         return observe(base,c,slot)
 
 def observe(base,c,slot):
     refs=lookup(c)
+    initial=registry(base)
     prompt=(here.parents[1]/'references/auditor.md').read_text()
     prompt+=f"\nRun directory {base}, UTC deadline {utc(c['until'])}, slot {slot}, workspace {c['workspace']}, IDs {refs}. Read run.json, mission.md, roadmap.md, journeys.json and its protected baselines, and events.jsonl including open incidents. Inspect current evidence and reproduce regressions independently."
     freeze(base,slot)
@@ -58,12 +80,11 @@ def observe(base,c,slot):
     p=sp.run(['diskm','run','--repo',c['repo'],'--purpose','autoprod-hour','--kind','build',
               '--budget-bytes',str(budget),'--','bash','-c',shell,'_',str(seconds)],input=prompt,text=True,capture_output=True,timeout=seconds+35)
     if p.returncode:raise RuntimeError('leased observer exit '+str(p.returncode))
-    rows=[json.loads(x) for x in p.stdout.splitlines() if x.startswith('{')]
-    reports=[x for x in rows if 'summary' in x]
-    if len(reports)!=1:
-        write_event(base,'conflicting_reports',slot=slot,count=len(reports))
-        raise ValueError('expected exactly one audit report')
-    result=reports[0]
+    try:result=parse_reply(p.stdout)
+    except ValueError:
+        write_event(base,'conflicting_reports',slot=slot)
+        raise
+    if registry(base)!=initial:raise RuntimeError('baselines changed while observing')
     status=dispatch(base,c,slot,result)
     write_event(base,'delivery',slot=slot,status=status)
     notify(base,c,result['summary']+' · '+status,status!='clear')
@@ -73,6 +94,7 @@ def schedule(base,c,resume=False):
     lock=(root/(c['uuid']+'.lock')).open('a')
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     os.chdir(c['repo'])
+    save(root/(c['uuid']+'.active.json'),{'run':base.name,'started':c['started']})
     write_event(base,'ready',pid=os.getpid(),deadline=utc(c['until']))
     while active(base,c):
         now=int(time.time())
@@ -107,6 +129,8 @@ def schedule(base,c,resume=False):
 
 def boundary(base,c,kind):
     if not active(base,c) or not admission():raise RuntimeError('stopped, expired or resource floor')
+    if read(root/(c['uuid']+'.active.json'))!={'run':base.name,'started':c['started']}:
+        raise RuntimeError('different run owns workspace')
     return check(base,c,kind)
 
 def main(stack):

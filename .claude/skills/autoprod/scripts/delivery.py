@@ -1,5 +1,4 @@
 """Bound a coordinator request to the role UUID, incident and run deadline."""
-import fcntl
 import json
 import os
 import re
@@ -47,12 +46,14 @@ def endpoint(c):
     if workspace['id']!=c['uuid']:raise ValueError('workspace changed')
     link,=[s for p in workspace['panes'] for s in p['surfaces']
            if s.get('type')=='terminal' and s.get('id')==target]
-    tty=link.get('tty','')
+    tty=link.get('tty') or ''
     if not re.fullmatch(r'(?:tty[\w.-]+|pts/\d+)',tty):raise ValueError('unknown terminal')
     processes=cmd('ps','-t',tty,'-o','pid=,tpgid=,lstart=,comm=').splitlines()
     foreground,=[line.strip() for line in processes if len(line.split())>=8 and
                  line.split()[0]==line.split()[1]]
     pid=foreground.split()[0]
+    if not pid.isdigit() or os.path.basename(foreground.split(None,7)[-1]).lstrip('-') in (
+            'bash','sh','zsh','fish','login','dash'):raise ValueError('no foreground agent')
     cwd,=[v[1:] for v in cmd('lsof','-a','-p',pid,'-d','cwd','-Fn').splitlines() if v.startswith('n')]
     repo=cmd('git','-C',cwd,'rev-parse','--show-toplevel')
     if os.path.realpath(repo)!=os.path.realpath(c['repo']):raise ValueError('repository changed')
@@ -78,72 +79,100 @@ def steer(base,c,msg,*,repair=False):
     target=bound['surface']
     try:
         receipt=json.loads(cmd('cmux','agent','message',target,'--json','--',msg))
+        if not isinstance(receipt,dict):return 'unverified'
         if (receipt.get('recipient_surface_id')!=target or receipt.get('recipient_workspace_id')!=c['uuid']
-                or not receipt.get('id') or receipt.get('body')!=msg):return 'unverified'
+                or receipt.get('recipient_has_agent') is not True or not receipt.get('id') or receipt.get('body')!=msg):return 'unverified'
         state=receipt.get('state')
         write_event(base,'hook_receipt',intent=msg,message_id=receipt['id'],state=state)
         return 'sent' if state in ('queued','delivered','read') else 'unverified'
     except (OSError,ValueError,sp.SubprocessError):
         return 'unverified'
 
-def dispatch(base,c,slot,result):
-    # Promotion and smoke can overlap a scheduled audit. Serialize the ledger transition.
-    with (base/'dispatch.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
-        return apply_report(base,c,slot,result)
+def registry(base):
+    path=base/'journeys.json'
+    if not path.is_file():return {}
+    data=roles.read(path)
+    if not isinstance(data,dict) or not all(isinstance(v,str) and v.strip() for v in data.values()):
+        return {}
+    return data
 
-def apply_report(base,c,slot,result):
-    write_event(base,'audit',slot=slot,report=result)
-    if result.get('stop') is True:
-        return 'stop reported'  # Only the operator stop path can revoke the run.
-    if not active(base,c):return 'expired'
-    def send(key):
-        status=steer(base,c,'/harness --fix '+key,repair=True)
-        if status=='sent':return 'sent'
-        if status in ('no send','identity changed'):return 'failed'
-        return 'unverified'
-    def emit(event,**fields):
-        write_event(base,event,slot=slot,**fields)
-    reports=result.get('regressions', [result.get('regression')])
-    if not isinstance(reports,list) or not reports:return 'missing regression audit'
-    registry=base/'journeys.json'
-    if not registry.is_file():return 'no protected baselines'
-    protected=roles.read(registry)
-    if not isinstance(protected,dict) or not protected:return 'no protected baselines'
-    ids=[r.get('journey_id') for r in reports if isinstance(r,dict)]
-    statuses=[]
-    previous=history(base)
-    for row in previous:
-        if row.get('event')!='harness_fix_intent':continue
-        key=row['fingerprint']
-        if any(x.get('event')=='repair_reconciled' and x.get('fingerprint')==key for x in previous):continue
-        path=base/'reconciled'/(key+'.json')
-        if path.is_file() and not path.is_symlink():
-            receipt=roles.read(path)
-            if (receipt.get('fingerprint')==key and receipt.get('outcome') in ('completed','not_delivered')
-                    and isinstance(receipt.get('evidence'),str) and receipt['evidence'].strip()):
-                emit('repair_reconciled',**{k:receipt[k] for k in ('fingerprint','outcome','evidence')})
-    closed={r['fingerprint'] for r in previous if r.get('event')=='regression_recovery_verified'}
-    open_incidents={r['journey_id']: r['baseline_evidence_ref'] for r in previous
-                    if r.get('event')=='harness_fix_intent' and r['fingerprint'] not in closed}
-    for journey,baseline in protected.items():
-        if not active(base,c):return 'expired'
-        if ids.count(journey)!=1:
-            statuses.append('missing or duplicate journey')
-            continue
-        report=next(r for r in reports if isinstance(r,dict) and r.get('journey_id')==journey)
-        if not baseline or report.get('baseline_evidence_ref')!=baseline or open_incidents.get(journey,baseline)!=baseline:
-            statuses.append('baseline mismatch')
-            continue
-        statuses.append(regression.handle(report,history(base),emit,send))
+def reconcile(base):
+    """Import receipts before collecting observations, never during application."""
     rows=history(base)
-    pending={x['fingerprint'] for x in rows if x.get('event')=='harness_fix_intent'}
-    pending.difference_update(x['fingerprint'] for x in rows if x.get('event')=='regression_recovery_verified')
-    if pending:return 'pending repair: '+', '.join(statuses)
-    if len(reports)!=len(protected) or not all(x in ('no regression','recovery verified') for x in statuses):return 'insufficient evidence'
-    msg=result.get('steer')
-    if isinstance(msg,str) and msg.strip():
-        # Steer with a fixed pointer. Untrusted evidence or analysis is never typed into a terminal.
+    latest={r['fingerprint']:r for r in rows if r.get('event')=='harness_fix_intent'}
+    for key in latest:
+        log=regression.attempts(rows,key)
+        if log[-1]['event']=='repair_reconciled':continue
+        path=base/'reconciled'/(key+'.json')
+        if not path.is_file() or path.is_symlink():continue
+        try:receipt=roles.read(path)
+        except (ValueError,OSError):continue
+        if not isinstance(receipt,dict):continue
+        proof=receipt.get('evidence')
+        if (receipt.get('fingerprint')==key and receipt.get('outcome') in ('completed','not_delivered')
+                and isinstance(proof,str) and proof.strip() and not any(r.get('evidence')==proof for r in log)):
+            write_event(base,'repair_reconciled',fingerprint=key,outcome=receipt['outcome'],evidence=proof)
+
+def pending(rows):
+    closed={x['fingerprint'] for x in rows if x.get('event')=='regression_recovery_verified'}
+    return {r['journey_id']:r['baseline_evidence_ref'] for r in rows
+            if r.get('event')=='harness_fix_intent' and r['fingerprint'] not in closed}
+
+def send_repair(base,c,key):
+    status=steer(base,c,'/harness --fix '+key,repair=True)
+    if status=='sent':return 'sent'
+    if status in ('no send','identity changed'):return 'failed'
+    return 'unverified'
+
+def replay_pending(base,c):
+    """Recover a validated batch interrupted between observation and dispatch."""
+    rows=history(base)
+    done={r.get('batch') for r in rows if r.get('event')=='audit'}
+    for r in rows:
+        if r.get('event')=='batch' and r['batch'] not in done:
+            if not active(base,c) or registry(base)!=r['protected']:
+                raise RuntimeError('resolve interrupted audit against its registered baselines')
+            data={k:r[k] for k in ('slot','report','batch','protected')}
+            apply_batch(base,c,data,replay=True)
+
+def dispatch(base,c,slot,result):
+    if not active(base,c):return 'expired'
+    if result.get('stop') is True:return 'stop reported'
+    reports=result.get('regressions')
+    protected=registry(base)
+    if not protected or not isinstance(reports,list) or len(reports)!=len(protected):
+        return 'missing regression audit'
+    if any(not isinstance(r,dict) or not isinstance(r.get('journey_id'),str) for r in reports):
+        return 'invalid regression audit'
+    by_id={r['journey_id']:r for r in reports}
+    opened=pending(history(base))
+    if set(by_id)!=set(protected) or any(by_id[k].get('baseline_evidence_ref')!=v
+            or opened.get(k,v)!=v for k,v in protected.items()):
+        return 'pending baseline mismatch'
+    batch=dict(slot=slot,report=result,batch=os.urandom(16).hex(),protected=protected)
+    write_event(base,'batch',**batch)
+    return apply_batch(base,c,batch)
+
+def apply_batch(base,c,batch,replay=False):
+    result=batch['report']
+    slot=batch['slot']
+    statuses=[]
+    run=[str(base.resolve()), c.get('uuid'), c.get('started'), c.get('endpoint')]
+    def emit(event,**fields):
+        write_event(base,event,slot=slot,batch=batch['batch'],**fields)
+    for report in result['regressions']:
+        if not active(base,c):raise RuntimeError('run expired during audit')
+        if replay:
+            # No interrupted verification can close a newer incident.
+            if not regression.confirmed_regression(report):continue
+            if any(x.get('batch')==batch['batch'] and x.get('journey_id')==report['journey_id']
+                   and x.get('event')=='harness_fix_intent' for x in history(base)):continue
+        statuses.append(regression.handle(report,history(base),emit,
+                         lambda key:send_repair(base,c,key),run))
+    write_event(base,'audit',**batch)
+    if pending(history(base)):return 'pending repair: '+', '.join(statuses)
+    if not all(x in ('no regression','recovery verified') for x in statuses):return 'insufficient evidence'
+    if not replay and result.get('steer'):
         note='Review the latest audit in events.jsonl and reconcile the next action for slot '+str(slot)+'.'
         write_event(base,'steering',slot=slot,status=steer(base,c,note))
     return 'clear'

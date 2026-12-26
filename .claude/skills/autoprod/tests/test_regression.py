@@ -49,7 +49,7 @@ class Regression(unittest.TestCase):
         key = r.regression_fingerprint(initial, [])
         rows = [{"event": "harness_fix_intent", "fingerprint":key},
                 {"event": "harness_fix_delivery", "fingerprint":key, "status":"sent"},
-                {"event": "repair_reconciled", "fingerprint":key}]
+                {"event": "repair_reconciled", "fingerprint":key, "outcome":"completed"}]
         recovered = report(
             verdict="not_confirmed",
             current_evidence_ref="current-green",

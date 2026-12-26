@@ -55,9 +55,13 @@ class Audit(unittest.TestCase):
             self.assertEqual(self.events("harness_fix_delivery")[0]["status"],"sent")
             self.assertIn("pending",self.audit(green() | {"current_evidence_ref":"current-1"}))
             self.reconcile()
-            self.assertEqual(self.audit(green() | {"reproduction":{"result":"not_reproduced","evidence_ref":"another-check"}}),"clear")
+            self.assertEqual(self.audit(green() | {"current_evidence_ref":"verified-after-repair",
+                "reproduction":{"result":"not_reproduced","evidence_ref":"another-check"}}),"clear")
             self.assertEqual(len(self.events("regression_recovery_verified")),1)
             self.audit(report())
+            send.assert_called_once()
+            self.audit(report(current_evidence_ref="new-red",
+                              reproduction={"result":"reproduced","evidence_ref":"independent-new-red"}))
             self.assertEqual(send.call_count,2)
             self.assertNotEqual(key,self.events("harness_fix_intent")[-1]["fingerprint"])
 
@@ -104,7 +108,8 @@ class Audit(unittest.TestCase):
 
     def test_retries_only_when_nothing_was_typed(self):
         with patch.object(delivery,"steer",return_value="identity changed") as send:
-            for i in range(5): self.audit(report(),slot=i)
+            for i in range(5): self.audit(report(current_evidence_ref=f"red-{i}",
+                reproduction={"result":"reproduced","evidence_ref":f"check-{i}"}),slot=i)
             self.assertEqual(send.call_count,3)
             self.assertEqual(len(self.events("harness_fix_blocked")),1)
 
@@ -113,7 +118,8 @@ class Audit(unittest.TestCase):
             self.audit(report())
             self.reconcile()
             self.assertEqual(self.audit(green()),'clear')
-            self.audit(report(current_evidence_ref='red-2'))
+            self.audit(report(current_evidence_ref='red-2',
+                        reproduction=dict(result="reproduced",evidence_ref="repro-2")))
             self.reconcile()
             self.assertIn('pending',self.audit(green()))
             self.assertEqual(len(self.events('regression_recovery_verified')),1)
@@ -128,7 +134,7 @@ class Audit(unittest.TestCase):
 
     def test_interrupted_send_requires_receipt_and_new_evidence(self):
         reg=report()
-        key=delivery.regression.regression_fingerprint(reg,[])
+        key=delivery.regression.regression_fingerprint(reg,[],[str(self.base.resolve()),None,None,None])
         runtime.write_event(self.base,"harness_fix_intent",fingerprint=key,**{
             k:reg[k] for k in ("journey_id","current_evidence_ref","baseline_evidence_ref")})
         self.assertIn("pending",self.audit(green()))
@@ -155,7 +161,7 @@ class Audit(unittest.TestCase):
         def command(*args):
             self.assertEqual(args[:4],("cmux","agent","message","s"))
             self.assertRegex(args[-1],r"^/harness --fix [a-f0-9]{64}$")
-            return json.dumps(dict(recipient_surface_id="s",recipient_workspace_id="w",
+            return json.dumps(dict(recipient_surface_id="s",recipient_workspace_id="w",recipient_has_agent=True,
                 state="queued",id="receipt-1",body=args[-1]))
         with patch.object(delivery,"endpoint",return_value=endpoint), \
              patch.object(delivery,"cmd",side_effect=command) as transport:
