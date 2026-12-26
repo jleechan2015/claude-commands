@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 import json
 import roles
-from regression import OBSERVATIONS
+from regression import OBSERVATIONS, REVIEWS
 from resources import cmd
 from delivery import registry, write_event
 from journal import history
@@ -33,12 +33,14 @@ def source_revision(c):
 
 
 def binding(base,c,revision):
+    # Finish the external probe before taking the local snapshots used at the write boundary.
+    source=revision(c)
     target=base/'target.json'
     info=target.stat() if target.exists() else None
     version=[info.st_dev, info.st_ino, info.st_ctime_ns, info.st_mtime_ns] if info else None
     deployment=roles.read(target) if info else None
     stamp=inventory(base)
-    return dict(source=revision(c),deployment=deployment,target_version=version,inventory=list(stamp) if stamp else None)
+    return dict(source=source,deployment=deployment,target_version=version,inventory=list(stamp) if stamp else None)
 
 
 def inventory(base):
@@ -98,7 +100,7 @@ def reject_output(base,slot,text,target=None):
         try:
             key,end=decoder.raw_decode(text,start)
             tail=text[end:].lstrip()
-            if key in OBSERVATIONS and tail.startswith(':'):
+            if key in (*OBSERVATIONS,*REVIEWS[2:]) and tail.startswith(':'):
                 value,_=decoder.raw_decode(tail[1:].lstrip())
                 if isinstance(value,str):refs.append(value.strip())
         except ValueError:

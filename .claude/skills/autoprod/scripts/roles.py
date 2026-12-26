@@ -78,7 +78,7 @@ def inspect_roles(args,stack):
     saved = state.setdefault("workspaces", {}).setdefault(w["id"], {})
     def match(role, title):
         remembered = saved.get(role)
-        if remembered:
+        if remembered and remembered.get("title")==title:
             exact = [s for s in surfaces if s.get("id") == remembered.get("id")]
             if len(exact) == 1:
                 return exact
@@ -91,6 +91,7 @@ def inspect_roles(args,stack):
             raise ValueError("caller surface missing or ambiguous")
         if not designer and caller[0].get("ref") not in [x.get("ref") for x in coord]:
             designer = caller
+    titles = {"coordinator": args.coordinator_title, "designer": args.designer_title}
     roles = {"coordinator": coord, "designer": designer}
     commands = {"coordinator": args.coordinator_command, "designer": args.designer_command}
     result = {"workspace": {"ref": w["ref"], "id": w["id"], "title": w["title"]}, "roles": {}, "ensure_requested": args.ensure, "created": []}
@@ -103,7 +104,7 @@ def inspect_roles(args,stack):
             raise ValueError("coordinator and designer resolve to the same surface")
         for role, matches in roles.items():
             if len(matches) == 1:
-                saved[role] = {"ref": matches[0]["ref"], "id": matches[0]["id"]}
+                saved[role] = {"ref": matches[0]["ref"], "id": matches[0]["id"], "title":titles[role]}
                 continue
             if not commands[role]:
                 raise ValueError("--" + role + "-command is required to create missing " + role)
@@ -121,7 +122,7 @@ def inspect_roles(args,stack):
             fresh = [s for s in after_surfaces if s.get("id") not in before_ids and s.get("id") and s.get("ref")]
             if len(fresh) != 1 or fresh[0]["id"] not in p.stdout.split():
                 raise RuntimeError("created surface cannot be uniquely rebound by new ref and UUID")
-            saved[role] = {"ref": fresh[0]["ref"], "id": fresh[0]["id"]}
+            saved[role] = {"ref": fresh[0]["ref"], "id": fresh[0]["id"], "title":titles[role]}
             save(state_path, state)
             result["roles"][role] = {"status": "bound", "surfaces": [fresh[0]["ref"]]}
             result["created"].append({"role": role, "ref": fresh[0]["ref"], "id": fresh[0]["id"], "focus": False})

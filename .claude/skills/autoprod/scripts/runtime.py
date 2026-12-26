@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Bounded cmux designer loop. One launchd job per workspace, no permanent service."""
-import argparse, fcntl, json, os, re, runpy, subprocess as sp, sys, time
+import argparse, fcntl, json, os, re, runpy, subprocess as sp, sys, time, roles
 from pathlib import Path
-import roles
-from integration import STEPS, unresolved_landing
+from integration import STEPS, SUCCESS, failed_landing, correction
 from delivery import active, dispatch, endpoint, history, lookup, notify, reconcile, registry, replay_pending, utc, write_event
 from resources import admission, budget, cmd
 from roles import read, save
@@ -52,12 +51,13 @@ def check_endpoint(c):
     if endpoint(c)!=c['endpoint']:raise RuntimeError('coordinator changed')
 
 def check(base,c,slot,*,admit=False):
-    # Obtain observations inside the same lock as the decision. A slow earlier
-    # verification can never arrive after a newer dispatch for this run.
+    # Serialize observation and decision so an earlier result cannot overtake a later one.
     with (base/'audit.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        if slot in ("plan","preflight") and unresolved_landing(history(base)):
-            return "unresolved landing"
+        failed=failed_landing(history(base))
+        if slot in ("plan","preflight") and failed:
+            if not (base/'target.json').is_file() or not correction(read(base/'target.json'),failed):
+                return "unresolved landing"
         if slot in STEPS:write_event(base,'boundary_started',slot=slot)
         if not active(base,c):return 'expired'
         if admit and not admission():raise RuntimeError('resource floor')
@@ -87,7 +87,7 @@ def observe(base,c,slot,epoch):
     seconds=min(900,int(c['until']-time.time())-45)
     if seconds<1 or not active(base,c):return 'expired'
     # Run the observer inside the leased dispatcher. Only its final JSON leaves Scratch.
-    shell='set -eu; timeout -k 10s "$1" codex exec --ephemeral --sandbox read-only -C "$PWD" -o "$OUTPUT_ROOT/result" - >/dev/null 2>"$OUTPUT_ROOT/diagnostic"; cat "$OUTPUT_ROOT/result"'
+    shell='set -u; timeout -k 10s "$1" codex exec --ephemeral --sandbox read-only -C "$PWD" -o "$OUTPUT_ROOT/result" - >/dev/null 2>"$OUTPUT_ROOT/diagnostic"; rc=$?; cat "$OUTPUT_ROOT/result" || exit 1; exit "$rc"'
     try:
         p=sp.run(['diskm','run','--repo',c['repo'],'--purpose','autoprod-hour','--kind','build',
                   '--budget-bytes',str(budget),'--','bash','-c',shell,'_',str(seconds)],input=prompt,text=True,capture_output=True,timeout=seconds+35,cwd=c['repo'])
@@ -101,7 +101,7 @@ def observe(base,c,slot,epoch):
             check_endpoint(c)
             if inventory(base)!=initial:raise RuntimeError('baselines changed during dispatch')
         status=dispatch(base,c,slot,result,finish)
-        if status not in {'clear','expired'} and active(base,c):
+        if status not in SUCCESS and status!='expired' and active(base,c):
             notify(base,c,'Audit requires attention: '+status,True)
         return status if active(base,c) else 'expired'
 
@@ -185,7 +185,7 @@ def main(stack):
         status=boundary(base,c,args.action)
         if not active(base,c):status='expired'
         print(status)
-        if status!='clear':raise SystemExit(1)
+        if status not in SUCCESS:raise SystemExit(1)
         return
     if args.action=='serve':schedule(base,c,args.resuming);return
     if not active(base,c):p.error('stopped or expired')

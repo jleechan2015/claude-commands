@@ -2,7 +2,8 @@
 from regression import distinct, fresh, independent, git_id as revision
 
 STEPS = ("plan", "preflight", "landed", "smoke")
-SCOPE = ("base", "route", "requires_human", "policy_ref", "scope_ref")
+SCOPE = ("base", "route", "requires_human", "policy_ref", "scope_ref", "corrects")
+SUCCESS = ("clear", "repair plan verified", "repair preflight verified")
 
 
 def previous(rows, step):
@@ -10,7 +11,7 @@ def previous(rows, step):
     for row in reversed(rows):
         if row.get("slot") not in STEPS[:STEPS.index(step)+1] or row["event"] not in ("boundary_started","audit","batch","rejected"):
             continue
-        if row["slot"] == step and row.get("status") == "clear":
+        if row["slot"] == step and row.get("status") in SUCCESS:
             return row["target"]["deployment"]
         break
     return None
@@ -52,21 +53,44 @@ def conflict(batch, rows):
     return None
 
 
-def unresolved_landing(rows):
-    last = next((r for r in reversed(rows) if r.get("slot") == "landed"
-                 and r.get("event") in ("boundary_started","batch","audit","rejected")), None)
-    return last is not None and last.get("status") != "clear"
+def failed_landing(rows):
+    """Return the latest unresolved attempt, including interrupted and rejected landings."""
+    for row in reversed(rows):
+        if row.get("slot") != "landed" or row["event"] not in ("boundary_started","batch","audit","rejected"):
+            continue
+        if row.get("status") == "clear":
+            return None
+        if row.get("batch") and not row.get("target"):
+            return next((b for b in reversed(rows) if b.get("event") == "batch"
+                         and b["batch"] == row["batch"]), row)
+        return row
+    return None
+
+
+def correction(target, failed):
+    """The writer and independent auditor must identify the same recorded failed delivery."""
+    if not failed or not isinstance(target,dict) or not failed.get("batch"):
+        return False
+    old = (failed.get("target") or {}).get("deployment")
+    return (isinstance(old,dict) and target.get("corrects") == failed["batch"]
+            and revision(old.get("landed")) and target.get("base") == old["landed"]
+            and target.get("route") == old.get("route")
+            and (not old.get("requires_human") or target.get("requires_human") is True))
 
 
 def problem(batch, rows, reviewed):
     step = batch["slot"]
-    if step != "landed" and unresolved_landing(rows):
-        return "unresolved landing"
+    failed = failed_landing(rows)
+    if step != "landed" and failed:
+        if step not in ("plan","preflight") or not correction((batch.get("target") or {}).get("deployment"),failed):
+            return "unresolved landing"
     if step not in STEPS:
         return None
     if "integration" not in batch["report"]:
         return "missing integration audit"
     target = batch["target"]["deployment"]
+    if step in ("plan","preflight") and "corrects" in target and not failed:
+        return "no matching failed landing"
     if step == "plan":
         return None
     if not reviewed:
@@ -76,7 +100,7 @@ def problem(batch, rows, reviewed):
         return "missing or unchanged candidate"
     if step == "preflight":
         plan = previous(rows, "plan")
-        if not plan or any(plan.get(k) != target[k] for k in SCOPE) or "landed" in target:
+        if not plan or any(plan.get(k) != target.get(k) for k in SCOPE) or "landed" in target:
             return "missing or changed plan"
         grant = target.get("authority")
         allowed = ("human",) if target["requires_human"] else ("human", "standing")
@@ -90,3 +114,20 @@ def problem(batch, rows, reviewed):
                 return "missing or mismatched final PR readiness"
         return None
     return None if "landed" in target else "missing landed revision"
+
+
+def decision(batch, rows, problem, statuses, pending, recoveries):
+    """Allow narrowly scoped repair work while retaining incidents until a fresh landing."""
+    step = batch["slot"]
+    valid = all(s in ("no regression","recovery verified") for s in statuses)
+    if step in ("plan","preflight") and failed_landing(rows):
+        recoveries.clear()
+        if not problem and step == "plan" and "insufficient evidence" not in statuses:
+            return "repair plan verified"
+        if not problem and step == "preflight" and valid and not pending:
+            return "repair preflight verified"
+    if pending:
+        return "pending repair: " + ", ".join(statuses)
+    if not valid:
+        return "insufficient evidence"
+    return problem or "clear"

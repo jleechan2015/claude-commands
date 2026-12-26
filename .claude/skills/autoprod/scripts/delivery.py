@@ -184,10 +184,8 @@ def apply_batch(base,c,batch,replay=False,finish=None):
                    and x.get('event')=='harness_fix_intent' for x in history(base)):continue
         statuses.append(regression.handle(report,prior,emit,
                          lambda key:send_repair(base,c,key),run,review_ok=reviewed and not problem))
-    status=problem or 'clear'
-    if pending(history(base)+staged):status='pending repair: '+', '.join(statuses)
-    elif not all(x in ('no regression','recovery verified') for x in statuses):status='insufficient evidence'
-    elif not replay and status=='clear' and result.get('steer'):
+    status=integration.decision(batch,prior,problem,statuses,pending(history(base)+staged),staged)
+    if not replay and status=='clear' and result.get('steer'):
         note='Review the latest audit in events.jsonl and reconcile the next action for slot '+str(slot)+'.'
         sent=steer(base,c,note)
         write_event(base,'steering',slot=slot,status=sent)

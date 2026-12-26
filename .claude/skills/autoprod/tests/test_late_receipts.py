@@ -36,6 +36,30 @@ class LateReceipts(unittest.TestCase):
         delivery.reconcile(self.base)
         return path, receipt
 
+    def test_file_change_in_last_revision_probe_stops_each_effect(self):
+        for file in ("journeys.json","target.json"):
+            for recovering in (False,True):
+                with self.subTest(file=file,recovering=recovering):
+                    self.setUp()
+                    if recovering:
+                        self._check(json.dumps(fixture.reviewed_payload(self,[report()])))
+                        self._receipt("completed")
+                    item=fixture.green() if recovering else report()
+                    payload=json.dumps(fixture.reviewed_payload(self,[item]))
+                    calls=0
+                    def race(c):
+                        nonlocal calls
+                        calls+=1
+                        if calls==4:  # final transport validation or final journal commit
+                            runtime.save(self.base/file,{"journey-a":"replacement"})
+                        return "a"*40
+                    transport=Mock()
+                    with self.assertRaises(RuntimeError):
+                        self._check(payload,source_revision=race,transport=transport)
+                    transport.assert_not_called()
+                    self.assertFalse(self.events("regression_recovery_verified"))
+                    self.assertGreaterEqual(calls,4)
+
     def test_completed_edit_during_last_endpoint_probe_blocks_retry(self):
         red = json.dumps(fixture.reviewed_payload(self, [report()]))
         # First hook attempt is uncertain; the operator then confirms it was not delivered.

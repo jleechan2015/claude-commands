@@ -89,6 +89,15 @@ class RolesTest(unittest.TestCase):
         with patch.object(delivery.roles,"tree",return_value=state):
             self.assertEqual(delivery.lookup(c),{"coordinator":"coord"})
 
+    def test_new_explicit_title_takes_priority_over_existing_assignment(self):
+        state=tree([surface("surface:first","old coord"), surface("surface:second","new coord"),
+                    surface("surface:d","autoprod designer")])
+        with patch.object(roles,"tree",return_value=state):
+            args=["--workspace","workspace:x","--ensure","--coordinator-title"]
+            self.run_main(args+["old coord"])
+            _,out,_=self.run_main(args+["new coord"])
+            self.assertEqual(json.loads(out)["roles"]["coordinator"]["surfaces"],["surface:second"])
+
     def test_missing_designer_creation(self):
         current=tree([surface("surface:c", "custom coord")])
         after=tree([surface("surface:c", "custom coord"), surface("surface:new", "untitled")])
