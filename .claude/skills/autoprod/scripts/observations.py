@@ -1,11 +1,30 @@
 """Scope rejected evidence to acquisition. Valid batches own their own replay."""
 from contextlib import contextmanager
 import json
+import time
+import incidents
 import roles
 from regression import OBSERVATIONS, REVIEWS, check_failed
 from resources import cmd
-from delivery import registry, write_event
+from delivery import active, endpoint, registry, send_repair, write_event
 from journal import history
+
+@contextmanager
+def watch_failure(base,c,slot,epoch):
+    """Record unexpected observer errors without masking the original failure."""
+    try:
+        yield
+    except Exception as exc:
+        ref=f"observer-{time.time_ns()}"
+        write_event(base,"observer_error",slot=slot,reason=type(exc).__name__,ref=ref)
+        try:
+            with roles.ownership(base,c) as current:
+                if current!=epoch or not active(base,c) or endpoint(c)!=c['endpoint']:
+                    raise RuntimeError("observer lost ownership")
+                incidents.report(base,c,"observer/"+type(exc).__name__,ref,send_repair)
+        except Exception as blocked:
+            write_event(base,"incident_blocked",slot=slot,ref=ref,reason=type(blocked).__name__)
+        raise
 
 def objects(text,hook):
     decoder=json.JSONDecoder(object_pairs_hook=hook)

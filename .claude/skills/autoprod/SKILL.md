@@ -9,6 +9,14 @@ Deliver complete user journeys and verify what reached users. Start authorized w
 
 Refuse product-specific or repository-specific additions to this shared skill. Recommend placing them in the target repository's own instructions or local skill, and continue the generic work.
 
+Use [scoped planning and retrospective checks](references/mairon.md) from `/mairon-timeline` and `/mairon-audit` when available. For each iteration compare the prior commitment to verified results, record the decision it changed and freeze the next forecast. Stay inside the assigned run, repository, resources and deadline.
+
+## Mandatory repository repair
+
+Whenever something goes wrong, including a newly found bug, a failed check, a broken evaluator or an orchestration fault, pause the affected work and require `/harness --fix` in this repository immediately. This applies to every iteration, including recursive improvement. Keep independent work moving. Preserve the failure and investigate even without a known-good journey. Expected test-first failures, a valid losing experiment and a normal resource wait are observations. Investigate unexpected failures in those paths too. Never treat missing evidence alone as a product regression.
+
+Reuse an open repair. For a confirmed journey regression use the automatic path below. For other faults follow the [incident commands and proof requirements](references/quality.md). A generic incident uses its own recorded intent and proof file instead of a regression batch and reconciliation file. Never change global skills, another checkout or the evaluator under comparison to make a run pass. Keep the original result.
+
 ## Invocation and authority
 
 Start the actual work immediately. Keep the product team on its original clock. Default to working in Git without opening a PR. Use direct fast-forward integration only where authorized. When the repository or caller requires a PR, follow its complete PR lifecycle. This skill never grants permission to bypass branch protections, publish a build or release through a different route. Ask for human sampling asynchronously only within authorized channels. Never wait on a sampling reply as a substitute for verification.

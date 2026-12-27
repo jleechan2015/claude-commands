@@ -6,7 +6,7 @@ from integration import STEPS, SUCCESS, failed_landing, correction
 from delivery import active, dispatch, endpoint, history, lookup, notify, reconcile, registry, replay_pending, utc, write_event
 from resources import admission, budget, cmd
 from roles import read, save, assert_roles
-from observations import inventory, verified, binding, source_revision, reject_output, consumed, check_receipts
+from observations import inventory, verified, binding, source_revision, reject_output, consumed, check_receipts, watch_failure
 
 home=Path.home()
 here=Path(__file__).resolve()
@@ -71,7 +71,8 @@ def check(base,c,slot,*,admit=False):
             replay_pending(base,c)
             reconcile(base)
             receipts=consumed(base)
-        return observe(base,c,slot,epoch)
+        with watch_failure(base,c,slot,epoch):
+            return observe(base,c,slot,epoch)
 
 def observe(base,c,slot,epoch):
     refs=lookup(c)

@@ -1,5 +1,6 @@
 """Check separate policy, readiness and authority receipts at each delivery step."""
 from regression import distinct, fresh, independent, git_id as revision
+from incidents import unresolved
 
 STEPS = ("plan", "preflight", "landed", "smoke")
 SCOPE = ("base", "route", "requires_human", "policy_ref", "scope_ref", "corrects")
@@ -133,6 +134,9 @@ def problem(batch, rows, reviewed):
 
 def decision(batch, rows, problem, statuses, pending, recoveries):
     """Allow narrowly scoped repair work while retaining incidents until a fresh landing."""
+    if unresolved(rows):
+        recoveries.clear()
+        return "pending incident"
     step = batch["slot"]
     valid = all(s in ("no regression","recovery verified") for s in statuses)
     if step in STEPS and (problem or pending or not valid):
