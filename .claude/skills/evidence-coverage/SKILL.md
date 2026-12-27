@@ -28,11 +28,11 @@ Use the testing-layers skill (`.claude/skills/testing-layers/SKILL.md`) decision
 |-------|------|----------------|---------------|
 | L1 | Unit / Deterministic | No server, no LLM, pure function | Math, parsing, schema validation, prompt-contract string checks |
 | L2 | Real application | Application modules real, model reply authored or recorded at the network boundary | Route wiring, middleware, storage, state merge |
-| L3 | Scripted client or API, real LLM | Real server + real provider selected by the harness owner | Model compliance, prompt effectiveness, behavioral contracts |
+| L3 | Scripted client or API | Real server over HTTP or MCP. Claims about the model need the real provider selected by the harness owner. Other claims may use an authored or recorded reply | Model compliance, prompt effectiveness, behavioral contracts |
 | L4 | Browser E2E | Full stack + browser | UI rendering, player-visible behavior |
 
 **Key rule**: Any claim about LLM compliance (event frequency, sanctuary activation, prompt
-obedience) MUST have L3 evidence. L1 prompt-contract tests prove the prompt *says* the right
+obedience) MUST have L3 evidence with the real model. L1 prompt-contract tests prove the prompt *says* the right
 thing; L3 proves the model *does* the right thing.
 
 ### 3. Locate existing evidence

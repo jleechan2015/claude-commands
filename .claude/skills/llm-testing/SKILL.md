@@ -7,7 +7,7 @@ description: Prove model-dependent behavior with a real server, real services, a
 
 **Purpose**: The authoritative layer for proving behavior that depends on the **LLM's
 judgment**. Where `/end2end-testing` (Layer 2) deliberately *fakes* external APIs for speed and
-determinism, `/llm-testing` (Layers 3–5) does the opposite: **real LLM, real services, zero
+determinism, `/llm-testing` (Layers 3 and 4) does the opposite: **real LLM, real services, zero
 mocks**, on a real server (local or remote preview). Use it when the active repository requires real-model evidence for the changed
 behavior; do not extend one project's changed-path requirements to every repository.
 

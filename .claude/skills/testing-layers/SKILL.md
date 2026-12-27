@@ -9,7 +9,7 @@ Test the way a user would use the product. Drive the real application from the o
 
 ## Do not mock the application
 
-Tests built on mocks have passed while the real contracts, missing methods and shutdown leaks they covered were broken.
+Mocked tests have passed while real contracts were broken, methods were missing and shutdown leaked resources.
 
 - Keep the application's own handlers, services, storage and UI real in every test above a unit test.
 - Do not write tests that replace an internal server, HTTP endpoint, client or UI response with a hand-written dictionary, `Mock` or `MagicMock`. When a change touches a test like that, replace it with a real one or delete it.
@@ -19,7 +19,7 @@ Tests built on mocks have passed while the real contracts, missing methods and s
 
 ## Start with a user story
 
-A story is an ordered set of actions one person would take, such as sign in, create a campaign, play five turns, close the app, return and see the same story.
+A story is an ordered set of actions one person would take, such as sign in, create a project, add several items, close the app, return and see the same items.
 
 - Start from a state a real user could be in. Create data through the application. Load it directly into storage only to stand in for a returning user's history.
 - Take ids, tokens and page cursors from earlier responses.
@@ -36,7 +36,7 @@ A story is an ordered set of actions one person would take, such as sign in, cre
 | 3 · Scripted client or API | A client sees the result over HTTP or MCP, including sign-in, streaming and response shape | How it looks, or whether a person can find it |
 | 4 · Browser or real player | The claim is about what appears on screen or whether someone can finish the task | Flows and devices that were not tried |
 
-Write the story at layer 2 or 3 first. Add unit tests for rules with many input combinations, then use layer 4 for what only a screen or a person can show. Among layers that cross every boundary in the claim, use the cheapest. The number of files changed does not decide the layer.
+When behavior spans modules or reaches a user, write the story at layer 2 or 3 first. A fixed rule stays at layer 1. Use layer 4 for what only a screen or a person can show. Among layers that cross every boundary in the claim, use the cheapest. The number of files changed does not decide the layer.
 
 ## Decision matrix
 
