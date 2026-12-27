@@ -51,4 +51,4 @@ Write the story at layer 2 or 3 first. Add unit tests for rules with many input 
 
 ## Report the result
 
-Record the command, revision, layer, result and anything that was replaced. `evidence-standards` decides which artifacts a claim needs, and `pr-lifecycle` § Change-impact review and test depth decides how much testing a change needs. Follow the target repository's own test map, runners and stricter rules. `/end2end-testing` and `/tdd` cover how to write the tests.
+Record the command, revision, layer, result and anything that was replaced. `evidence-standards` decides which artifacts a claim needs. For how much testing a change needs, follow `pr-lifecycle` § Change-impact review and test depth. Follow the target repository's own test map, runners and stricter rules. `/end2end-testing` and `/tdd` cover how to write the tests.
