@@ -29,17 +29,18 @@ a pass and never justifies skipping an applicable layer.
 
 ## Choose the first test by scope
 
-State the behavior and what would prove it wrong. For a self-contained rule
-in one file or module, start with a focused unit test. When the result
-depends on calls across files or modules, prefer a real end-to-end test
-through the shipped entry point. Even a one-line change can affect a transaction or screen. Follow
-the repository's required checks and [testing layers](../testing-layers/SKILL.md).
+State the behavior and what would prove it wrong. Use a focused unit test
+for self-contained logic, even when helpers span files. Prefer a real
+end-to-end test when the result depends on how modules interact. A one-line
+change can affect a transaction or screen. Follow the repository's required
+checks. When installed, consult the companion skill `testing-layers` for
+additional examples.
 
 | Layer | Use it to prove | Example |
 |---|---|---|
 | 1 · Unit or invariant | A deterministic rule, calculation, schema or refactor within one module | A discount stops at the configured limit. |
 | 2 · Real application | Modules work together through the shipped binary, CLI or real in-process service | Submit an order, restart and retry. The balance changes once. |
-| 3 · Scripted client or MCP/HTTP API | Real controls or protocol requests reach the live server | Submit through the client and check the receipt and balance after restart. Require zero errors or warnings through teardown. |
+| 3 · Scripted client or MCP/HTTP API | Real controls or protocol requests reach the live server | Submit through the client and check the receipt and balance after restart. Check logs through teardown against repository requirements. |
 | 4 · Real player or browser | A player can find the feature or a browser completes the real workflow | Observe a first-time user and record where they stop. |
 
 Keep the application's own handlers, services, persistence and UI real.
@@ -47,10 +48,11 @@ Only substitute external data or network dependencies outside the claim
 when policy allows. Name the substitution and what remains untested.
 For a provider or network claim, exercise that boundary for real.
 
-Stop at the first conclusive failure. Fix its owner and rerun the same case
-before moving up. Run layer 4 after the applicable deterministic checks
-pass. If a player finds a mechanical failure, reproduce it at the lowest
-layer that exercises the fault before repeating blind play.
+Stop and report the first conclusive failure. If authorized to fix it,
+repair the cause and rerun the same case before moving up. Use layer 4
+only for claims that need it, after applicable deterministic checks pass.
+When a player finds a mechanical failure, reproduce it at the lowest layer
+that exercises the fault before repeating blind play.
 
 ## Layer dispositions
 
