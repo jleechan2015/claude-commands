@@ -41,6 +41,10 @@ At planning, resolve the applicable instructions and protected change classes be
 - Preserve one known-good version and independent work during recovery. On release failure, stop dependent promotion, use only an authorized recovery path, verify the live result and retain exact receipts. Never invent a successful result or overwrite uncertain external state.
 - Maintain a bounded run, resource/cost limits, immutable forecasts and a truthful handoff. Do not renew a deadline from a timer or expand the goal from a multi-month roadmap.
 
+## Improve the method on request
+
+For an explicit recursive optimization request use the [offline method comparison](references/research.md) in `scripts/runtime.py improve`. Preserve the original recipe. Run matched parent, feedback and neutral methods. Only a child that clears both comparisons can propose the next generation. Report ties, missing evidence, protected failures and the last selected digest. The result never edits the installed policy, executes user-supplied code or grants delivery authority. Normal roadmap audits continue unchanged.
+
 ## Automatic regression discovery and recovery
 
 Audit protected journeys at planning, immediately before integration, just after landing, at live smoke, every hour and on resume before new work or promotion. Resume first reconciles the latest audit and any incomplete dispatch; it must not create a duplicate audit or correction.

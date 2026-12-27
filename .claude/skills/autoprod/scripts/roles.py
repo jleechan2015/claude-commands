@@ -9,6 +9,10 @@ from pathlib import Path
 import subprocess
 import sys
 
+def assert_roles(pair):
+    if not pair['coordinator']['id'] or not pair['designer']['id'] or pair['coordinator']['id']==pair['designer']['id']:
+        raise ValueError('distinct verified roles required')
+
 def unique_values(pairs):
     if len(dict(pairs))!=len(pairs):raise ValueError("duplicate JSON keys")
     return dict(pairs)

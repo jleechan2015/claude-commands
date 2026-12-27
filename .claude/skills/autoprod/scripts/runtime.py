@@ -5,7 +5,7 @@ from pathlib import Path
 from integration import STEPS, SUCCESS, failed_landing, correction
 from delivery import active, dispatch, endpoint, history, lookup, notify, reconcile, registry, replay_pending, utc, write_event
 from resources import admission, budget, cmd
-from roles import read, save
+from roles import read, save, assert_roles
 from observations import inventory, verified, binding, source_revision, reject_output, consumed, check_receipts
 
 home=Path.home()
@@ -25,10 +25,6 @@ def duration(token):
 def next_step(last,until,now,stop=False):
     if stop or now>=until:return 'finish',None
     return ('audit' if now>=last+3600 else 'wait'), min(until,last+3600)
-
-def assert_roles(pair):
-    if not pair['coordinator']['id'] or not pair['designer']['id'] or pair['coordinator']['id']==pair['designer']['id']:
-        raise ValueError('distinct verified roles required')
 
 def check_window(c):
     if (type(c['started']) is not int or type(c['until']) is not int or c['until']<=c['started']
@@ -150,7 +146,10 @@ def boundary(base,c,kind):
     return check(base,c,kind,admit=True)
 
 def main(stack):
-    p=argparse.ArgumentParser()
+    if sys.argv[1:2]==['improve']:
+        import improve
+        return improve.main(sys.argv[2:])
+    p=argparse.ArgumentParser(epilog='Use improve --help for bounded offline method comparisons.')
     p.add_argument('action',choices=['arm','serve','status','stop','resume',*STEPS])
     p.add_argument('run')
     p.add_argument('--workspace'); p.add_argument('--duration'); p.add_argument('--started',type=int)
