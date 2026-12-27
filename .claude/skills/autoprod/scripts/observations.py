@@ -2,7 +2,7 @@
 from contextlib import contextmanager
 import json
 import roles
-from regression import OBSERVATIONS, REVIEWS
+from regression import OBSERVATIONS, REVIEWS, check_failed
 from resources import cmd
 from delivery import registry, write_event
 from journal import history
@@ -56,7 +56,10 @@ def verified(base,c,slot,response,initial,epoch,check_endpoint):
     before=len(history(base))
     try:
         if response.returncode:raise RuntimeError('leased observer exit '+str(response.returncode))
-        result=parse_reply(response.stdout)
+        # Decode inside the rejection boundary, after acquiring both raw streams.
+        if isinstance(getattr(response,"stderr",None),bytes):
+            response.stderr.decode("utf-8")
+        result=parse_reply(response.stdout.decode("utf-8") if isinstance(response.stdout,bytes) else response.stdout)
         with roles.ownership(base,c) as owner:
             if owner!=epoch:raise RuntimeError('different run owns workspace')
             check_endpoint(c)
@@ -74,7 +77,8 @@ def consumed(base):
     pending={}
     for row in history(base):
         key=row.get("fingerprint")
-        if row.get("event")=="repair_reconciled":
+        if row.get("event")=="repair_reconciled" or (
+                row.get("event")=="harness_fix_delivery" and row.get("status")=="failed"):
             pending[key]=row
         elif row.get("event") in ("harness_fix_intent","regression_recovery_verified"):
             pending.pop(key,None)
@@ -85,6 +89,9 @@ def check_receipts(base, pending):
     for key,row in pending.items():
         path=base/"reconciled"/(key+".json")
         receipt=roles.read(path) if path.is_file() and not path.is_symlink() else None
+        if row.get("status")=="failed":
+            check_failed(row,receipt)
+            continue
         if (not isinstance(receipt,dict) or type(receipt.get("attempt")) is not int
                 or any(receipt.get(k)!=row[k] for k in ("attempt","outcome","evidence","fingerprint"))):
             raise RuntimeError("reconciled receipt changed")

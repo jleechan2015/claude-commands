@@ -22,6 +22,8 @@ class Contract(unittest.TestCase):
     def test_unfinished_claim_is_recoverable(self):
         rows=[dict(event='claim',slot=2)]
         self.assertTrue(r.needs_audit(rows,2))
+        rows.append(dict(event='audit',slot=2,status='replayed'))
+        self.assertTrue(r.needs_audit(rows,2))
         rows.append(dict(event='audit',slot=2))
         self.assertFalse(r.needs_audit(rows,2))
 

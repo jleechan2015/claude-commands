@@ -102,7 +102,7 @@ def reconcile(base):
         attempt=latest[key]['attempt']
         if type(receipt.get('attempt'))!=int or receipt['attempt']!=attempt:continue
         if receipt.get('outcome')=='not_delivered' and regression.accepted(rows,key):continue
-        if receipt.get('outcome')=='completed' and log[-1].get('status')=='failed':continue
+        regression.check_failed(log[-1],receipt)
         proof=receipt.get('evidence')
         if (receipt.get('fingerprint')==key and receipt.get('outcome') in ('completed','not_delivered')
                 and regression.distinct([proof]) and regression.fresh({'ref':proof},rows)):

@@ -45,7 +45,7 @@ class RecoverySafety(unittest.TestCase):
         with patch.object(delivery,"steer",return_value="identity changed"):
             self.audit(report())
         self.reconcile()
-        self.assertNotEqual(self.audit(fixture.green()),"clear")
+        with self.assertRaises(RuntimeError):self.audit(fixture.green())
         self.assertFalse(self.events("repair_reconciled"))
         self.assertFalse(self.events("regression_recovery_verified"))
 
@@ -97,3 +97,71 @@ class RecoverySafety(unittest.TestCase):
                 self.assertFalse(self.events("regression_recovery_verified"))
         self.assertEqual(self.audit(fixture.green(),slot=3),"clear")
         self.assertEqual(len(self.events("regression_recovery_verified")),1)
+
+    def test_conflicting_failed_delivery_and_completed_receipt_blocks_restart(self):
+        with patch.object(delivery,"steer",return_value="identity changed") as send:
+            self.audit(report())
+            intent=self.events("harness_fix_intent")[-1]
+            key=intent["fingerprint"]
+            runtime.save(self.base/"reconciled"/(key+".json"),dict(fingerprint=key,
+                attempt=intent["attempt"],outcome="completed",evidence="operator-completion-proof"))
+            with self.assertRaises(RuntimeError):delivery.reconcile(self.base)
+            with self.assertRaises(RuntimeError):
+                self.audit(report(current_evidence_ref="later-red",reproduction=dict(result="reproduced",evidence_ref="later-proof")),slot=2)
+            self.assertEqual(send.call_count,1)
+            self.assertFalse(self.events("repair_reconciled"))
+            self.assertFalse(self.events("regression_recovery_verified"))
+            with self.assertRaises(RuntimeError):self.audit(fixture.green(),slot=3)
+            self.assertFalse(self.events("regression_recovery_verified"))
+
+    def test_completion_arriving_at_last_retry_probe_prevents_transport(self):
+        with patch.object(delivery,"steer",return_value="identity changed"):
+            self.audit(report())
+        key=self.events("harness_fix_intent")[-1]["fingerprint"]
+        probes=[]
+        def late_completion(c):
+            probes.append("probe")
+            if len(probes)==4:
+                runtime.save(self.base/"reconciled"/(key+".json"),
+                    dict(attempt=1,fingerprint=key,outcome="completed",evidence="late-completion"))
+            return "a"*40
+        with patch.object(delivery,"endpoint",return_value=self.config["endpoint"]), \
+             patch.object(runtime,"source_revision",side_effect=late_completion), \
+             patch.object(delivery,"cmd") as transport,self.assertRaisesRegex(RuntimeError,"conflicts"):
+            self.audit(report(current_evidence_ref="again",reproduction=dict(
+                       result="reproduced",evidence_ref="again-proof")),slot=2)
+        transport.assert_not_called()
+        self.assertGreaterEqual(len(probes),4)
+        self.assertFalse(self.events("regression_recovery_verified"))
+
+    def test_resolved_conflict_allows_one_retry_and_late_conflict_is_rejected(self):
+        outcomes=iter(("identity changed","unverified","sent"))
+        with patch.object(delivery,"steer",side_effect=outcomes) as send:
+            self.audit(report())
+            first=self.events("harness_fix_intent")[-1]
+            key=first["fingerprint"]
+            path=self.base/"reconciled"/(key+".json")
+            # The receipt disagrees with the durable failed status, so it cannot authorize a retry.
+            runtime.save(path,dict(fingerprint=key,attempt=first["attempt"],
+                outcome="completed",evidence="conflicting-completion-proof"))
+            with self.assertRaises(RuntimeError):delivery.reconcile(self.base)
+            self.assertEqual(len(self.events("harness_fix_intent")),1)
+            self.assertFalse(self.events("repair_reconciled"))
+
+            # Removing the contradictory receipt resolves the conflict; the failed attempt retries once.
+            path.unlink()
+            self.audit(report(current_evidence_ref="retry-red",reproduction=dict(result="reproduced",evidence_ref="retry-proof")),slot=2)
+            self.assertEqual(len(self.events("harness_fix_intent")),2)
+            second=self.events("harness_fix_intent")[-1]
+            self.assertEqual(second["attempt"],2)
+            self.assertEqual(send.call_count,2)
+
+            # A late receipt for attempt one cannot reconcile across the newer uncertain delivery.
+            runtime.save(path,dict(fingerprint=key,attempt=first["attempt"],
+                outcome="not_delivered",evidence="late-not-delivered-proof"))
+            delivery.reconcile(self.base)
+            self.assertFalse(self.events("repair_reconciled"))
+            self.assertIn("pending",self.audit(report(current_evidence_ref="third-red",
+                reproduction=dict(result="reproduced",evidence_ref="third-proof")),slot=3))
+            self.assertEqual(send.call_count,2)
+            self.assertFalse(self.events("regression_recovery_verified"))

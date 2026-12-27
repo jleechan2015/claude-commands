@@ -76,7 +76,16 @@ class Integration(unittest.TestCase):
                 (self.base/"target.json").rename(self.base/"prior.json")
                 self.assertNotEqual(fixture.Audit.audit(self,fixture.green(),slot=slot),"clear")
                 self.assertFalse(self.events("regression_recovery_verified"))
-                self.assertEqual(self.check("landed",dict(FAST,landed=HEAD)),"clear")
+                self.assertEqual(self.check("landed",dict(FAST,landed=HEAD)),"unverified landing")
+                self.assertFalse(self.events("regression_recovery_verified"))
+                failure=self.events("rejected")[-1]["batch"]
+                plan=dict(DIRECT,base=HEAD,corrects=failure,scope_ref="corrective-scope")
+                self.assertEqual(self.check("plan",plan),"repair plan verified")
+                target=dict(plan,candidate=OTHER,authority=dict(GRANT,revision=OTHER,ref="new-grant"))
+                q=dict(review(OTHER),final_cs="new-cs",final_ponytail="new-pt")
+                self.assertEqual(self.check("preflight",target,quality=q),"repair preflight verified")
+                self.assertEqual(self.check("landed",dict(target,landed=OTHER),quality=q),"clear")
+                self.assertEqual(len(self.events("regression_recovery_verified")),1)
 
     def test_authority_readiness_and_review_cannot_substitute_for_observation_or_work(self):
         self.assertEqual(self.check("plan",PR),"clear")

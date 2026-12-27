@@ -1,5 +1,7 @@
 # Workspace role discovery
 
+The adapter remembers a terminal UUID even when the running program changes its title. Verify the actual assignment before reuse. A bound terminal alone cannot attest to the worker or its task. Notifications are best effort. Inspect the audit journal at checkpoints even when no alert arrived.
+
 Use the current environment's documented interface to inspect the exact workspace and existing role assignments. Never infer the active workspace from focus or guess a host, checkout or surface. Reuse verified workers where their current assignments permit; pass both exact role identities when the interface requires them. Do not overwrite drafts or unrelated work.
 
 Before creating a role, verify that it is missing, the caller is authorized to create it, and the new role can be bound to the correct repository and disjoint write scope. After creation, inspect again and confirm identity, repository and assignment. The CLI reports a terminal match as `bound`. Neither a match nor creation proves readiness or task acceptance. A role is working only after a fresh task-specific action and inspectable output.

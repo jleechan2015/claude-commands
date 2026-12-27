@@ -44,6 +44,13 @@ def accepted(rows, key):
                    and r.get("status") == "sent") for r in rows)
 
 
+def check_failed(row,receipt):
+    """A completed repair contradicts a definitive delivery failure."""
+    if (row.get("status")=="failed" and isinstance(receipt,dict)
+            and receipt.get("attempt")==row["attempt"] and receipt.get("outcome")=="completed"):
+        raise RuntimeError("repair completion conflicts with failed delivery")
+
+
 def should_dispatch_fix(rows, key):
     log = attempts(rows, key)
     count = sum(r["event"] == "harness_fix_intent" for r in log)

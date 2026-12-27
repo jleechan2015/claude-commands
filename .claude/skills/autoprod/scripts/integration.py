@@ -54,17 +54,32 @@ def conflict(batch, rows):
 
 
 def failed_landing(rows):
-    """Return the latest unresolved attempt, including interrupted and rejected landings."""
-    for row in reversed(rows):
-        if row.get("slot") != "landed" or row["event"] not in ("boundary_started","batch","audit","rejected"):
+    """Keep established policy and failed delivery across rejected or interrupted retries."""
+    policy, failed = {}, None
+    for row in rows:
+        step, event = row.get("slot"), row["event"]
+        if step in ("plan","preflight") and event == "audit" and row.get("status") in SUCCESS:
+            policy = row["target"]["deployment"]
+        if step != "landed" or event not in ("boundary_started","batch","audit","rejected"):
             continue
         if row.get("status") == "clear":
-            return None
-        if row.get("batch") and not row.get("target"):
-            return next((b for b in reversed(rows) if b.get("event") == "batch"
-                         and b["batch"] == row["batch"]), row)
-        return row
-    return None
+            failed = None
+            continue
+        # A first observation may identify an unexpected write. Only a completed
+        # audit against an accepted preflight can supersede a known failure.
+        if failed and failed.get("event") == "audit" and (event != "audit" or row.get("status") == "replayed"):
+            continue
+        actual = (row.get("target") or {}).get("deployment")
+        if not row.get("batch") or not isinstance(actual,dict) or not revision(actual.get("landed")):
+            failed = failed or {"slot":"landed"}
+            continue
+        # Even without a recorded preflight, later reports cannot relax the original route.
+        if not policy:
+            policy = actual
+        bound = dict(actual, route=policy.get("route",actual.get("route")),
+                     requires_human=policy.get("requires_human") or actual.get("requires_human"))
+        failed = dict(row, target=dict(row["target"],deployment=bound))
+    return failed
 
 
 def correction(target, failed):
@@ -120,6 +135,8 @@ def decision(batch, rows, problem, statuses, pending, recoveries):
     """Allow narrowly scoped repair work while retaining incidents until a fresh landing."""
     step = batch["slot"]
     valid = all(s in ("no regression","recovery verified") for s in statuses)
+    if step in STEPS and (problem or pending or not valid):
+        recoveries.clear()
     if step in ("plan","preflight") and failed_landing(rows):
         recoveries.clear()
         if not problem and step == "plan" and "insufficient evidence" not in statuses:

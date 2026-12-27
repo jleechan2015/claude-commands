@@ -28,6 +28,8 @@ Before promoting further, add the actual `landed` Git ID to the unchanged target
 
 ### Correct a failed landing
 
+A rejected report cannot replace a completed failed audit or relax the verified delivery policy. Starting another plan or preflight invalidates the older decision even if the new target is unreadable. When a landing fails, keep every incident open until one complete landing audit verifies all protected journeys together.
+
 When a landing check fails, keep the failed audit and incident open. If a later smoke, hourly or resume check finds a regression on an already delivered revision, first repeat the landing check on the unchanged actual target. That records the failure to be corrected. First verify what actually landed. If the failure was only an incorrect report, retry the landing check with the real receipt. If an interruption left no usable record, repeat that check to record the observed result before planning a correction.
 
 For a real defect, the coordinator may prepare a separately reviewed corrective revision. Use the failed landing’s journal `batch` ID as `corrects` in the new target and independent integration report. Set `base` to the verified actual landed revision from that attempt and record the correction’s scope. Keep the existing delivery route and preserve any human approval requirement. The auditor must verify that the proposed change addresses the failed attempt. Recheck the new candidate, including fresh final reviews, authority and any PR stamp. Neither the previous authorization nor this procedure grants permission for a new write.

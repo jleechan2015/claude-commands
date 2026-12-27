@@ -37,7 +37,7 @@ def check_window(c):
         raise ValueError('run clock differs from recorded approval')
 
 def needs_audit(rows,slot):
-    return not any(r.get('event')=='audit' and r.get('slot')==slot for r in rows)
+    return not any(r.get('event')=='audit' and r.get('slot')==slot and r.get('status')!='replayed' for r in rows)
 
 def freeze(base,slot):
     if not isinstance(slot,int):slot=f'{slot}-{time.time_ns()}'
@@ -54,11 +54,11 @@ def check(base,c,slot,*,admit=False):
     # Serialize observation and decision so an earlier result cannot overtake a later one.
     with (base/'audit.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
+        if slot in STEPS:write_event(base,'boundary_started',slot=slot)
         failed=failed_landing(history(base))
         if slot in ("plan","preflight") and failed:
             if not (base/'target.json').is_file() or not correction(read(base/'target.json'),failed):
                 return "unresolved landing"
-        if slot in STEPS:write_event(base,'boundary_started',slot=slot)
         if not active(base,c):return 'expired'
         if admit and not admission():raise RuntimeError('resource floor')
         with roles.ownership(base,c) as epoch:
@@ -90,7 +90,7 @@ def observe(base,c,slot,epoch):
     shell='set -u; timeout -k 10s "$1" codex exec --ephemeral --sandbox read-only -C "$PWD" -o "$OUTPUT_ROOT/result" - >/dev/null 2>"$OUTPUT_ROOT/diagnostic"; rc=$?; cat "$OUTPUT_ROOT/result" || exit 1; exit "$rc"'
     try:
         p=sp.run(['diskm','run','--repo',c['repo'],'--purpose','autoprod-hour','--kind','build',
-                  '--budget-bytes',str(budget),'--','bash','-c',shell,'_',str(seconds)],input=prompt,text=True,capture_output=True,timeout=seconds+35,cwd=c['repo'])
+                  '--budget-bytes',str(budget),'--','bash','-c',shell,'_',str(seconds)],input=prompt.encode(),capture_output=True,timeout=seconds+35,cwd=c['repo'])
     except sp.TimeoutExpired as exc:
         reject_output(base,slot,exc.stdout or "",c["proof_target"])
         raise
@@ -131,7 +131,7 @@ def schedule(base,c,resume=False):
                     break
                 except Exception as exc:
                     write_event(base,'error',slot=slot,reason=type(exc).__name__,attempt=attempt+1)
-                    if attempt==2 or any(x.get('event')=='audit' and x.get('slot')==slot for x in history(base)[prior:]):
+                    if attempt==2 or not needs_audit(history(base)[prior:],slot):
                         notify(base,c,'Audit or delivery incomplete. Inspect '+str(base),True)
                         break
                     time.sleep(20*(attempt+1))
