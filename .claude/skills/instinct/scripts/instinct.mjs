@@ -1118,7 +1118,7 @@ async function main() {
         .replace(/\s+/g, ' ')
         .trim();
       if (still.length > 0) {
-        die('composer still holds text after clicking send; delivery NOT confirmed', 6);
+        die('composer still holds text after clicking send; delivery NOT confirmed', 9);
       }
       // Delivery check: the composer must be empty (proves submit happened) and the message
       // must be findable in the recent outgoing bubbles. WhatsApp reflows interior whitespace,

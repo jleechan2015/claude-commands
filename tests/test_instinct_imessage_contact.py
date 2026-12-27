@@ -684,3 +684,24 @@ process.stdout.write("__RESULT__" + JSON.stringify({ warned }));
         payload = self._run(FAKE_COLLAPSED="0")
         self.assertEqual(payload["clicks"], 0, "clicked with nothing collapsed")
         self.assertEqual(len(payload["out"]), 1)
+
+
+class UnconfirmedSendExitCodeTest(unittest.TestCase):
+    """After send.click(), unconfirmed delivery must exit 9, never SAFE_TO_FALL_BACK 6."""
+
+    def test_composer_still_holds_text_exits_9_not_6(self) -> None:
+        source = SCRIPT.read_text(encoding="utf-8")
+        match = re.search(
+            r"die\('composer still holds text after clicking send; delivery NOT confirmed',\s*(\d+)\);",
+            source,
+        )
+        self.assertIsNotNone(match, "unconfirmed composer-still-full die() call not found")
+        self.assertEqual(
+            int(match.group(1)),
+            9,
+            "post-click unconfirmed delivery must exit 9 so SAFE_TO_FALL_BACK never retries it",
+        )
+        fallback = re.search(r"const SAFE_TO_FALL_BACK = new Set\(\[([^\]]+)\]\);", source)
+        self.assertIsNotNone(fallback, "SAFE_TO_FALL_BACK allow-list not found")
+        codes = {int(x.strip()) for x in fallback.group(1).split(",") if x.strip()}
+        self.assertNotIn(9, codes, "exit 9 must never be in SAFE_TO_FALL_BACK")
