@@ -8,8 +8,10 @@ and dispatches pil (DeepSeek V4 Flash), pig (GLM 5.3), or codexl (Codex Luna).
 import argparse
 import datetime
 import json
+import errno
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -99,45 +101,94 @@ def _repo_slug(repo: str) -> str:
     return slug
 
 
-def get_luna_review_dir(repo=None) -> str:
-    repo = resolve_repo(repo)
-    scratch_root = Path(_scratch_root()).resolve(strict=True)
-    review_dir = scratch_root / _repo_slug(repo) / "luna-reviews"
-    resolved = review_dir.resolve(strict=False)
-    if os.path.commonpath((str(scratch_root), str(resolved))) != str(scratch_root):
-        raise RuntimeError("Luna review directory resolves outside Scratch")
-    review_dir.mkdir(parents=True, exist_ok=True)
-    resolved = review_dir.resolve(strict=True)
-    if os.path.commonpath((str(scratch_root), str(resolved))) != str(scratch_root):
-        raise RuntimeError("Luna review directory moved outside Scratch")
-    return str(resolved)
+def _open_dir_fd_no_follow(path, *, dir_fd=None) -> int:
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    return os.open(path, flags, dir_fd=dir_fd)
 
 
-def _safe_report_path(report_dir: str, filename: str) -> Path:
-    if Path(filename).name != filename:
+def _walk_scratch_dir_fd(
+    scratch_root: Path,
+    parts: tuple[str, ...],
+    *,
+    create: bool = False,
+) -> int:
+    """Open scratch_root once and walk/create each component via dir_fd + O_NOFOLLOW."""
+    current_fd = _open_dir_fd_no_follow(scratch_root)
+    try:
+        for part in parts:
+            if not part or part in {".", ".."} or os.sep in part or (os.altsep and os.altsep in part):
+                raise RuntimeError("Luna review directory resolves outside Scratch")
+            if create:
+                try:
+                    os.mkdir(part, 0o700, dir_fd=current_fd)
+                except FileExistsError:
+                    pass
+            try:
+                next_fd = _open_dir_fd_no_follow(part, dir_fd=current_fd)
+            except OSError as error:
+                raise RuntimeError(
+                    f"Luna review directory component {part!r} is unsafe or outside Scratch: {error}"
+                ) from error
+            os.close(current_fd)
+            current_fd = next_fd
+        return current_fd
+    except BaseException:
+        os.close(current_fd)
+        raise
+
+
+def _resolve_scratch_target(report_dir: str, filename: str) -> tuple[Path, Path, tuple[str, ...]]:
+    if Path(filename).name != filename or filename in {"", ".", ".."}:
         raise RuntimeError("Luna report filename is not a leaf name")
     scratch_root = Path(_scratch_root()).resolve(strict=True)
     resolved_dir = Path(report_dir).resolve(strict=True)
     if os.path.commonpath((str(scratch_root), str(resolved_dir))) != str(scratch_root):
         raise RuntimeError("Luna report directory resolves outside Scratch")
-    report_path = resolved_dir / filename
-    if report_path.is_symlink():
-        raise RuntimeError("Luna report leaf is a symlink")
-    return report_path
+    rel_parts = resolved_dir.relative_to(scratch_root).parts
+    return scratch_root, resolved_dir, rel_parts
+
+
+def get_luna_review_dir(repo=None) -> str:
+    repo = resolve_repo(repo)
+    scratch_root = Path(_scratch_root()).resolve(strict=True)
+    slug = _repo_slug(repo)
+    rel_parts = (slug, "luna-reviews")
+    directory_fd = _walk_scratch_dir_fd(scratch_root, rel_parts, create=True)
+    os.close(directory_fd)
+    return str(scratch_root.joinpath(*rel_parts))
+
+
+def _safe_report_path(report_dir: str, filename: str) -> Path:
+    scratch_root, resolved_dir, rel_parts = _resolve_scratch_target(report_dir, filename)
+    directory_fd = _walk_scratch_dir_fd(scratch_root, rel_parts, create=False)
+    try:
+        try:
+            st = os.stat(filename, dir_fd=directory_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            st = None
+        if st is not None and stat.S_ISLNK(st.st_mode):
+            raise RuntimeError("Luna report leaf is a symlink")
+    finally:
+        os.close(directory_fd)
+    return resolved_dir / filename
 
 
 def _write_report_file(report_dir: str, filename: str, content: str) -> Path:
-    report_path = _safe_report_path(report_dir, filename)
-    directory_flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
-    directory_fd = os.open(str(report_path.parent), directory_flags)
+    scratch_root, resolved_dir, rel_parts = _resolve_scratch_target(report_dir, filename)
+    directory_fd = _walk_scratch_dir_fd(scratch_root, rel_parts, create=False)
     file_fd = None
     try:
-        file_fd = os.open(
-            report_path.name,
-            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
-            0o600,
-            dir_fd=directory_fd,
-        )
+        try:
+            file_fd = os.open(
+                filename,
+                os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+                dir_fd=directory_fd,
+            )
+        except OSError as error:
+            if error.errno == errno.ELOOP:
+                raise RuntimeError("Luna report leaf is a symlink") from error
+            raise
         with os.fdopen(file_fd, "w") as report:
             report.write(content)
         file_fd = None
@@ -145,7 +196,7 @@ def _write_report_file(report_dir: str, filename: str, content: str) -> Path:
         if file_fd is not None:
             os.close(file_fd)
         os.close(directory_fd)
-    return report_path
+    return resolved_dir / filename
 
 
 def run_cmd(cmd, check=True, timeout=60):

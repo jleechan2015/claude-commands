@@ -1,4 +1,5 @@
 import importlib.util
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -118,3 +119,70 @@ class LunaReportContainmentTests(unittest.TestCase):
             self.assertEqual((second / "PR_7_review.md").read_text(), "other\n")
             self.assertEqual(first.parent.parent, scratch)
             self.assertEqual(second.parent.parent, scratch)
+
+    def test_write_report_rejects_ancestor_symlink_swap_after_resolve(self):
+        temp, root, scratch = self.fixture()
+        with temp:
+            report_dir = scratch / SLUG / "luna-reviews"
+            report_dir.mkdir(parents=True)
+            outside = root / "outside"
+            (outside / "luna-reviews").mkdir(parents=True)
+            real_resolve = audit_prs._resolve_scratch_target
+
+            def swap_ancestor_after_resolve(rdir, fname):
+                target = real_resolve(rdir, fname)
+                ancestor = scratch / SLUG
+                ancestor.rename(root / "moved_slug")
+                ancestor.symlink_to(outside, target_is_directory=True)
+                return target
+
+            with mock.patch.object(audit_prs, "_scratch_root", return_value=str(scratch)),                     mock.patch.object(
+                        audit_prs,
+                        "_resolve_scratch_target",
+                        side_effect=swap_ancestor_after_resolve,
+                    ):
+                with self.assertRaisesRegex(RuntimeError, "outside Scratch"):
+                    audit_prs._write_report_file(str(report_dir), "PR_7_review.md", "escape\n")
+            self.assertFalse((outside / "luna-reviews" / "PR_7_review.md").exists())
+
+    def test_get_luna_review_dir_rejects_ancestor_symlink_swap_during_walk(self):
+        temp, root, scratch = self.fixture()
+        with temp:
+            outside = root / "outside"
+            outside.mkdir()
+            real_mkdir = os.mkdir
+
+            def race_symlink_on_mkdir(name, mode=0o777, *, dir_fd=None):
+                if name == SLUG and dir_fd is not None:
+                    (scratch / SLUG).symlink_to(outside, target_is_directory=True)
+                    raise FileExistsError(name)
+                return real_mkdir(name, mode, dir_fd=dir_fd)
+
+            with mock.patch.object(audit_prs, "_scratch_root", return_value=str(scratch)),                     mock.patch.object(audit_prs.os, "mkdir", side_effect=race_symlink_on_mkdir):
+                with self.assertRaisesRegex(RuntimeError, "outside Scratch"):
+                    audit_prs.get_luna_review_dir(REPO)
+            self.assertFalse((outside / "luna-reviews").exists())
+
+    def test_write_report_rejects_leaf_parent_symlink_swap_after_resolve(self):
+        temp, root, scratch = self.fixture()
+        with temp:
+            report_dir = scratch / SLUG / "luna-reviews"
+            report_dir.mkdir(parents=True)
+            outside = root / "outside"
+            outside.mkdir()
+            real_resolve = audit_prs._resolve_scratch_target
+
+            def swap_parent_after_resolve(rdir, fname):
+                target = real_resolve(rdir, fname)
+                report_dir.rename(root / "moved_luna_reviews")
+                report_dir.symlink_to(outside, target_is_directory=True)
+                return target
+
+            with mock.patch.object(audit_prs, "_scratch_root", return_value=str(scratch)),                     mock.patch.object(
+                        audit_prs,
+                        "_resolve_scratch_target",
+                        side_effect=swap_parent_after_resolve,
+                    ):
+                with self.assertRaisesRegex(RuntimeError, "outside Scratch"):
+                    audit_prs._write_report_file(str(report_dir), "PR_7_review.md", "escape\n")
+            self.assertFalse((outside / "PR_7_review.md").exists())
