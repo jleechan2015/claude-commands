@@ -27,17 +27,30 @@ If a required runner, fixture, credential, or tool is unavailable, report
 `UNSUPPORTED ENVIRONMENT / NO REPRO` with the checked paths. Unsupported is not
 a pass and never justifies skipping an applicable layer.
 
-## Minimal Repro Ladder
+## Choose the first test by scope
 
-For applicable layers, run in this order and stop at the first layer that
-conclusively reproduces the blocker. Move upward only after the current layer
-passes; use the target repository's instructions and the testing-layers owner
-(`../testing-layers/SKILL.md`) for the lowest sufficient claim boundary.
+State the behavior and what would prove it wrong. For a self-contained rule
+in one file or module, start with a focused unit test. When the result
+depends on calls across files or modules, prefer a real end-to-end test
+through the shipped entry point. Even a one-line change can affect a transaction or screen. Follow
+the repository's required checks and [testing layers](../testing-layers/SKILL.md).
 
-1. Unit
-2. End-to-end
-3. MCP/HTTP API
-4. Browser
+| Layer | Use it to prove | Example |
+|---|---|---|
+| 1 · Unit or invariant | A deterministic rule, calculation, schema or refactor within one module | A discount stops at the configured limit. |
+| 2 · Real application | Modules work together through the shipped binary, CLI or real in-process service | Submit an order, restart and retry. The balance changes once. |
+| 3 · Scripted client or MCP/HTTP API | Real controls or protocol requests reach the live server | Submit through the client and check the receipt and balance after restart. Require zero errors or warnings through teardown. |
+| 4 · Real player or browser | A player can find the feature or a browser completes the real workflow | Observe a first-time user and record where they stop. |
+
+Keep the application's own handlers, services, persistence and UI real.
+Only substitute external data or network dependencies outside the claim
+when policy allows. Name the substitution and what remains untested.
+For a provider or network claim, exercise that boundary for real.
+
+Stop at the first conclusive failure. Fix its owner and rerun the same case
+before moving up. Run layer 4 after the applicable deterministic checks
+pass. If a player finds a mechanical failure, reproduce it at the lowest
+layer that exercises the fault before repeating blind play.
 
 ## Layer dispositions
 
