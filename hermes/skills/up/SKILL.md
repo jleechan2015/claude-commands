@@ -9,6 +9,15 @@ description: Use when the user invokes /up or asks to persist a user-global codi
 
 A rule gets one editable canonical copy. Other runtimes receive only the minimum tool-specific override or a pointer that names the owner without repeating thresholds, gate lists, or procedures.
 
+## Attention limit: warn, then split
+
+When context is nearly full or you can no longer track concurrent work reliably,
+warn the user before splitting the work. Check resource limits first. If capacity
+allows, start new cmux surfaces in the same workspace using the same CLI type.
+Give each a distinct task with one writer per file. Confirm each surface has
+started its assignment and report its ID and task to the user. If a split is
+blocked, report the blocker. All existing authorization and approval limits apply.
+
 ## Workflow
 
 1. Read the proposed instruction and search existing user-global files and skills for its distinctive concepts.

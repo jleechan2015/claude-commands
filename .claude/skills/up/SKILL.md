@@ -24,6 +24,15 @@ does not authorize edits.
   case). The repo file gets the full text; the `~` file gets a
   one-line pointer that names the repo owner.
 
+## Attention limit: warn, then split
+
+When context is nearly full or you can no longer track concurrent work reliably,
+warn the user before splitting the work. Check resource limits first. If capacity
+allows, start new cmux surfaces in the same workspace using the same CLI type.
+Give each a distinct task with one writer per file. Confirm each surface has
+started its assignment and report its ID and task to the user. If a split is
+blocked, report the blocker. All existing authorization and approval limits apply.
+
 ## Workflow
 
 1. Read the proposed instruction; inspect both the home owner and active repo's Markdown
