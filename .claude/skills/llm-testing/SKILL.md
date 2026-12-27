@@ -148,11 +148,11 @@ Print the full absolute evidence path and record the actual command and target.
 
 - **`/end2end-testing`** — Layer 2, **faked** externals, deterministic, fast. Use first to iterate
   logic cheaply.
-- **`/llm-testing`** — Layers 3 & 5, **real** LLM + services, zero mocks. Use to PROVE behavior.
+- **`/llm-testing`** — Layers 3 and 4, **real** LLM + services, zero mocks. Use to PROVE behavior.
 - **`/4layer`** — the repro ladder (unit → end2end → **llm-testing (MCP)** → **llm-testing
   (browser)**); climb only as needed.
 - **`/testing-layers`** — the decision guide for picking a layer; `/llm-testing` is the canonical
-  Layer 3/5 entry point.
+  entry point for layers 3 and 4 with a real model.
 - **`/es`** — the evidence-standards gate; `/llm-testing` is how you generate evidence that passes
   it.
 
