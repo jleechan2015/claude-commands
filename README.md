@@ -14,7 +14,7 @@ shift right to locate failures, audit evidence, and prevent repeat escapes.
 
 | Shift left · before the code | Shift right · after the code |
 |---|---|
-| **[`/superpowers-quick`](.claude/skills/superpowers-quick/SKILL.md)** — `jleechanorg`'s autonomous wrapper around [Superpowers](https://github.com/obra/superpowers) by Jesse Vincent; design before writing code. | **[`/4layer`](.claude/skills/4layer/SKILL.md)** — unit → end-to-end → MCP/HTTP → browser; the first reproducing layer owns the investigation. |
+| **[`/superpowers-quick`](.claude/skills/superpowers-quick/SKILL.md)** — `jleechanorg`'s autonomous wrapper around [Superpowers](https://github.com/obra/superpowers) by Jesse Vincent; design before writing code. Use [`/superpowers-extended`](.claude/skills/superpowers-extended/SKILL.md) or [`/se`](.claude/skills/se/SKILL.md) for interactive planning. | **[`/4layer`](.claude/skills/4layer/SKILL.md)** — unit → end-to-end → MCP/HTTP → browser; the first reproducing layer owns the investigation. |
 | **[`/advice`](.claude/skills/advice/SKILL.md) + [`/web-advice`](.claude/skills/web-advice/SKILL.md)** — fan out independent reviewers before committing to an approach. | **[`/evidence-review`](.claude/skills/evidence-review/SKILL.md)** — require every claim to resolve to a real, provenance-backed artifact. |
 | **[`/redgreen`](.claude/skills/redgreen/SKILL.md)** — require a test you watched fail before accepting the bug or its fix as real. | **[`/harness`](.claude/skills/harness-engineering/SKILL.md)** — when a failure repeats, fix the process that allowed it through. |
 
