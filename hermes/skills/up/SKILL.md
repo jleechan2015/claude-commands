@@ -11,12 +11,8 @@ A rule gets one editable canonical copy. Other runtimes receive only the minimum
 
 ## Attention limit: warn, then split
 
-When context is nearly full or you can no longer track concurrent work reliably,
-warn the user before splitting the work. Check resource limits first. If capacity
-allows, start new cmux surfaces in the same workspace using the same CLI type.
-Give each a distinct task with one writer per file. Confirm each surface has
-started its assignment and report its ID and task to the user. If a split is
-blocked, report the blocker. All existing authorization and approval limits apply.
+Follow the [canonical /up procedure](../../../.claude/skills/up/SKILL.md#attention-limit-warn-then-split)
+for workload warnings and handoffs with `/cmux-steer`.
 
 ## Workflow
 
