@@ -58,6 +58,33 @@ specified message. Finding a bot never authorizes a test send or a new bot.
    resync sessions. If the existing authorized browser is unavailable, name the
    transport/identity blocker without treating a new profile as logged in.
 
+## Use one checkpoint across requests
+
+For a single POSIX host, use [checkpoint.py](scripts/checkpoint.py) with Python 3.10+.
+Use the same private config, home and local filesystem for every cooperating writer.
+In the existing private config, map `owners[exact_bot_url]` to
+`{"writer":"<designated owner>","checkpoint":"<absolute existing file>"}`.
+Resolve every route alias to that same URL. Only the designated writer may act.
+The existing JSON checkpoint must have matching `target_url` and
+`conversation_owner.writer`. Before migration reconcile old receipts (preserve
+marker-to-payload hashes in `conversation_owner.receipts`), active sends and drafts.
+Set the owner state to READY only after verifying all senders use this route and
+no outstanding attempt remains. Never turn an unknown or competing writer into READY.
+This is cooperative serialization, not authentication. If another host, legacy
+sender or uncoordinated browser can write, keep the hold and route to the owner.
+
+After the identity, authority and duplicate checks below, use
+`python3 scripts/checkpoint.py claim URL WRITER MARKER PAYLOAD_FILE` relative
+to this skill. Keep its ticket private. Only a fresh PENDING claim with a ticket
+permits composing. Use identical arguments with `submit` instead of `claim`
+and supply the ticket on stdin immediately before clicking. Only a fresh
+UNCERTAIN transition permits that single click. After exact rendered message
+and cleared-composer verification use `confirm` with the same ticket on stdin.
+DELIVERED always means stop. On failure or interruption inspect read-only.
+The local lock releases on exit, but a pending or uncertain attempt remains
+held across requests. Reconcile with the incumbent and rendered history before
+owner recovery. Never reclaim by age or erase a peer draft.
+
 ## Read or send
 
 For a read-only request, inspect the requested existing conversation and report

@@ -7,6 +7,27 @@ description: "Repo-specific Step 0 preflight checklist for the worldarchitect.ai
 
 Run the general preflight procedure first, then these repo checks. Every row below comes from a live fleet preflight on 2026-12-18; re-verify live rather than citing this page as a receipt.
 
+## One advisory plan
+
+Run from the target checkout with Python 3.10+ and Git. Resolve the
+[planner](scripts/plan.py) from this plugin's installed directory.
+Before coding, supply each intended repository-relative file with `--intend`.
+Save JSON outside the checkout. Before push, run again with the same pinned
+base and `--previous` pointing to that JSON. Omit intended paths on the final run.
+
+```sh
+python3 "$planner" --base "$base" --intend mvp_site/narrative_response_schema.py
+python3 "$planner" --base "$base" --previous "$saved_plan"
+```
+
+The planner combines committed, staged, unstaged and untracked paths, including
+deletions and both sides of renames. It never fetches or executes checks.
+Use `new_or_invalidated` to focus review and reconcile `removed_reassess`
+with the full diff. Dirty trees conservatively flag all applicable checks.
+An unchanged plan never grants evidence reuse or approval. Recheck live CI
+on the exact head. Keep one writer, one evidence index and one CI watcher.
+Batch reviewer findings before rework. Keep all existing gates and authorizations.
+
 ## Checks
 
 1. **Preview server and revision.** Request the PR preview's health or build-info endpoint and confirm HTTP 200 with the expected backend head and bundled frontend revision. One preview timed out once and passed on a single retry, so retry once before recording FAIL. Record both revisions; a preview built on an older base does not prove current-base behavior.
