@@ -13,7 +13,7 @@ This is the self-contained generic lifecycle contract. [PR Workflow Manager](../
 
 For `/pr` workflow review dispatch across drivers, **prefer cloud reviewers over local CLI reviewers**: the standard capacity pool is **3 Dots**, **3 Gemini assistant agents** via **Gemini Agent** (`https://gemini.google.com/agent`, NOT plain Gemini chat; e.g., configured slots `G1`/`u0`, `G2`/`u2`, `G3`/`u4`), and **Instinct** (7 routes total). `/wa` (`/web-advice`) is removed from `/pr` workflow routing and defaults (the standalone `web-advice` skill remains separate).
 
-Before selecting a review route, apply [the Codex review dispatch policy](review-routing.md#codex-review-dispatch) when the originating PR driver is Codex, including its delegated runtimes. All `/pr` review workflows default to at most **6 review rounds per PR**, extendable by explicit request in **blocks of 6 each time** (for example, 6 → 12 → 18); **at 12 total review rounds, require running `/harness`** ([harness-engineering](../harness-engineering/SKILL.md)) to diagnose why the PR is taking so long and whether mistake patterns are failing to be fixed or generalized. Each round must account for its applicable seats across stages, and an explicit assignment ceiling does not waive a required independent gate. The policy limits automatic dispatch, not evidence collection or self-review, and does not replace the shared-default or repository rules for each seat's scope, quorum, evidence, or qualifications.
+Before selecting a review route, apply [the Codex review dispatch policy](review-routing.md#codex-review-dispatch) when the originating PR driver is Codex, including its delegated runtimes. All `/pr` review workflows default to at most **6 review rounds per PR** (fresh independent review dispatches on a new changed candidate—not pre-push diff checks, local validator fixes, SHA-applicability carry-forward checks, or transport recovery of an already-dispatched seat), extendable by explicit request in **blocks of 6 each time** (for example, 6 → 12 → 18); when round 6 closes with an unresolved required gate, immediately emit one batched extension-decision summary (authorize `+6` or pause/escalate) and **at 12 total review rounds, require running `/harness`** ([harness-engineering](../harness-engineering/SKILL.md)) to diagnose why the PR is taking so long and whether mistake patterns are failing to be fixed or generalized. Each round must account for its applicable seats across stages, and an explicit assignment ceiling does not waive a required independent gate. The policy limits automatic dispatch, not evidence collection or self-review, and does not replace the shared-default or repository rules for each seat's scope, quorum, evidence, or qualifications.
 
 Before a candidate's first review dispatch, apply the access-smoke rule in [advice's candidate checks](../advice/reviewer-selection.md#candidate-checks-fan-out-and-fallback). The same rule applies to each driver and selected seat across PR workflows and stage driving.
 
@@ -128,6 +128,12 @@ Explore → outcome spec → TDD (failing test first) → unit/integration tests
 3. **Proof-capture smoke test** on any PR that will need visual, UI, or runtime proof: a sample capture is produced and readable.
 
 If any check fails, fix or reroute it **before coding**, and record the preflight receipt in the execution record. Authority: the operator's 2026-12-18 instructions to smoke-test proof capture first and to verify two AI reviewers plus all runtime, server, and evidence permissions before coding. Full reviews and evidence are still collected after code stabilizes. Procedure, receipt format, and the failure/reroute playbook: [preflight](../preflight/SKILL.md); run a repo-specific preflight checklist afterward when the repository or an installed plugin provides one.
+
+**Pre-edit / pre-push checklist.** Before editing or pushing a candidate:
+- Read applicable repo and skill rules for the touched paths.
+- Identify required checks, validators, and evidence before editing or pushing.
+- Flag newly unlocked or invalidated checks before spending on CI, review, or evidence.
+- Compare the actual base-to-head delta against planned scope after edits before pushing.
 
 ## Merge authorization
 
