@@ -65,6 +65,8 @@ Bucket required results as `PASS` only for legacy `SUCCESS` or completed `CheckR
 
 ### Individual required jobs excluded by path
 
+The trusted-base comparison and job-level exclusion checks implement the [owner-approved payment workflow requirements in rev-uhxnc.12](https://github.com/jleechanorg/roadmap/blob/45e34b982b4d56336122f61f7f2575b24691aabb/nextsteps-2026-12-27-payments.md#rev-uhxnc12).
+
 Only a completed `CheckRun` with raw conclusion `SKIPPED` can receive **CI NOT APPLICABLE — job excluded by path**. Require all of the following for each job:
 
 1. Pin the PR base and head, event, run ID, attempt, job ID and workflow path at the exact revision executed (including reusable workflows and filter definitions). Compare the effective job condition, detector, dependencies, filter definitions and required-check wiring with the trusted base revision. If the PR changes any of these for this job or their provenance is uncertain, require actual success. A check name, overall workflow success or GitHub `CLEAN` proves nothing about the skip.
