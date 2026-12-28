@@ -21,7 +21,7 @@ gh api repos/OWNER/REPO/pulls/N --jq '{state, merged, head: .head.sha}'
 
 | # | Gate | Verification |
 |---|---|---|
-| 1 | **Applicable validation** | Documentation-only: `CI NOT REQUIRED` with proportionate local validation. Otherwise every required check passes at HEAD through CI, a documented `CI NOT APPLICABLE` exception, or the local-equivalent exception for backlogged checks. |
+| 1 | **Applicable validation** | Documentation-only: `CI NOT REQUIRED` with proportionate local validation. Otherwise account for every required check at HEAD with CI success, a proven `CI NOT APPLICABLE` exception or the local equivalent for backlogged checks. |
 | 2 | **No merge conflicts** | `mergeable == MERGEABLE` (`UNKNOWN` may be re-polled only while the PR remains open and unmerged; `CONFLICTING` is a hard FAIL). |
 
 Nothing else gates `/green`: inline-comment, evidence-link and PR-description checks, old "6-green" numbering, CodeRabbit and Bugbot are not gates or waits. Stages, reviewer routes/quorum, evidence applicability/publication, SHA reuse, and runtime/visual/bundle requirements belong to [`pr-lifecycle`](../pr-lifecycle/SKILL.md); follow its claim/risk applicability instead of duplicating those manuals here. Pure instruction Markdown is not automatically runtime/visual/bundle-required or exempt solely by line count. Known relevant mechanical failures remain failures; skipped or neutral checks never become passes. Green alone does not establish READY.
@@ -38,7 +38,7 @@ Classify the complete current-head diff by actual effects, not file extension or
 
 ## No-CI exception — a check that cannot run is not a check to wait on
 
-Do not sleep-poll absent CI. `CI NOT APPLICABLE` requires bounded proof of one case: no workflow matches the changed paths; zero eligible runners; repeated observations show every eligible runner busy while the check remains `QUEUED`/`PENDING`; or a no-start rollup is explained by that same capacity evidence. Resolve workflow filters, labels, runner group, repository access and eligible pool as applicable; a directory listing, one busy snapshot or a stuck rollup alone is insufficient. Otherwise Gate 1 stays unproven.
+For an individual skipped job in a matching workflow, use the job-level rule below. For absent CI, do not sleep-poll. The absence exception (`CI NOT APPLICABLE`) requires bounded proof of one case: neither the trusted base nor the candidate has a workflow matching the changed paths; zero eligible runners; repeated observations show every eligible runner busy while the check remains `QUEUED`/`PENDING`; or a no-start rollup is explained by that same capacity evidence. Resolve workflow filters, labels, runner group, repository access and eligible pool as applicable; a directory listing, one busy snapshot or a stuck rollup alone is insufficient. Otherwise Gate 1 stays unproven.
 
 For a qualifying case, run the actual workflow command (or bounded repository validation when no workflow applies) immediately and record:
 
@@ -56,10 +56,25 @@ Never call unrun CI passed, disable/cancel jobs or touch branch protection, and 
 After the mandatory state/head check above, read the complete `statusCheckRollup`; `gh pr checks` is only a summary, never proof. The rollup includes legacy `StatusContext` and Actions `CheckRun` rows:
 
 ```bash
-gh pr view N --json headRefOid,statusCheckRollup --jq '[.statusCheckRollup[] | if .__typename == "StatusContext" then {name:(.context // ""), kind:"legacy-context", state:(.state // "" | ascii_upcase), conclusion:null} elif .__typename == "CheckRun" then {name:(.name // ""), kind:"check-run", state:(.status // "" | ascii_upcase), conclusion:(.conclusion // "" | ascii_upcase)} else {name:"", kind:(.__typename // ""), state:"", conclusion:""} end]'
+gh pr view N --json headRefOid,statusCheckRollup
 ```
 
-Require `headRefOid` to equal the pinned `head` from the mandatory state/head check; if it differs, restart from that check. `StatusContext` is the legacy context shape; `CheckRun` uses `status` and `conclusion`. Bucket required results as `PASS` only for legacy `SUCCESS` or completed `CheckRun`/`SUCCESS`; `PENDING` while incomplete; `FAIL` for a completed non-success; and `UNPROVEN` for missing/unknown or non-applicable evidence. Skipped or neutral results are never `PASS`, including optional checks; CodeRabbit/Bugbot never gate. Fix known required mechanical failures. Re-read the current head for every verdict; raw check-run reads use that SHA, the current run's jobs and pagination, with REST/GraphQL fallback per `../github-cli-reference/SKILL.md` before claiming unavailable.
+Require `headRefOid` to equal the pinned `head` from the mandatory state/head check; if it differs, restart from that check. `StatusContext` is the legacy context shape; `CheckRun` uses `status` and `conclusion`. Resolve the base branch’s required contexts and expected source apps from branch protection and applicable rulesets. For every result, including SUCCESS, verify the intended validation against trusted base policy. Bind the context to its producer, workflow, job, exact run attempt and matrix entry where applicable. For jobs that ran, verify the executed steps, referenced actions and scripts against the intended validation. A skipped job has no executed steps to verify. Retain the identity checks above and evaluate it under the job-level exception below. A replacement job using the same name and app cannot establish PASS. If the PR changes validation wiring, require proof that the original obligations actually ran and succeeded before accepting the replacement. Report optional checks separately. Missing, ambiguous or stale evidence is `UNPROVEN`.
+
+Bucket required results as `PASS` only for legacy `SUCCESS` or completed `CheckRun`/`SUCCESS`; `PENDING` while incomplete; `FAIL` for a completed non-success unless the job-level exception below applies; and `UNPROVEN` for missing or unknown evidence. Skipped or neutral results are never `PASS`, including optional checks; CodeRabbit/Bugbot never gate. Fix known required mechanical failures. Re-read the current head for every verdict; raw check-run reads use that SHA, the current run's jobs and pagination, with REST/GraphQL fallback per `../github-cli-reference/SKILL.md` before claiming unavailable.
+
+### Individual required jobs excluded by path
+
+The user request for the job-level exception was to “accept verified path exclusions as N/A” and “keep failures, cancellations and unexplained skips blocking.” The trusted-base comparison verifies which checks were required before the proposed changes.
+
+Only a completed `CheckRun` with raw conclusion `SKIPPED` can receive **CI NOT APPLICABLE — job excluded by path**. Require all of the following for each job:
+
+1. Pin the PR base and head, event, run ID, attempt, job ID and workflow path at the exact revision executed (including reusable workflows and filter definitions). Compare the effective job condition, detector, dependencies, filter definitions and required-check wiring with the trusted base revision. If the PR changes any of these for this job or their provenance is uncertain, require actual success. A check name, overall workflow success or GitHub `CLEAN` proves nothing about the skip.
+2. Verify successful change detection in that run and the relevant filter result. Establish that every non-path prerequisite held, including event, draft/fork restrictions, dependency success and cancellation guards. Changing only the path result to a match must make the job run.
+3. Independently evaluate the same filters against the complete pinned diff using the workflow’s comparison and matching semantics. Include deletions, both sides of renames, exclusions and any file-count overrides. Verify completeness against the expected file count. Truncated data, detector errors, missing outputs or conflicting evidence block the exception.
+4. Record the base/head, workflow revision, run/attempt, job, raw `SKIPPED`, predicate, detector evidence and independent diff result. Report N/A separately from PASS. Recheck before the verdict and invalidate on any change to these inputs or required checks.
+
+A matching path (including a mixed diff) requires the applicable check to succeed. Failures, cancellations, neutral results and unexplained required skips remain blocking. This exception covers only the proven job. Continue evaluating every other required check and Gate 2.
 
 ## Gate 2 — no merge conflicts at that same head
 
