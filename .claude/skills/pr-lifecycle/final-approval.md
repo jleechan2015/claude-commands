@@ -74,6 +74,15 @@ their marker lines, when present:
 - The generated final-stage status between `<!-- pr-final-stage:begin -->` and
   `<!-- pr-final-stage:end -->`. The block contains only one line,
   `Final status: WITHHELD` or `Final status: FINAL_READY`. Reject other content.
+- The closing-review gist link between
+  `<!-- pr-closing-review-gist:begin -->` and `<!-- pr-closing-review-gist:end -->`.
+  The block contains only one line: the unlisted gist URL holding the full
+  sanitized closing review, followed by the reviewed head SHA, the closing
+  receipt SHA256, and the reviewer attribution. The closeout driver verifies
+  that the gist text matches the attributed receipt byte-for-byte and that the
+  head, SHA256, and attribution match the stamp. Add or update it only through
+  the guarded write and readback paths above. Extra text, a mismatched receipt,
+  or missing attribution invalidates the projection.
 
 Markers must each occupy a whole line. Duplicate, nested or unmatched markers
 invalidate the projection. Title and labels are separate from body bytes.

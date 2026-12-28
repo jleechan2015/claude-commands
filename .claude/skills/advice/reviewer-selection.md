@@ -77,6 +77,8 @@ vote within the remaining authority and budget. Show the unresolved gate and nex
 
 ### Order of attempts for a missing vote
 
+**PR-only precedence.** For AI reviews dispatched by a `/pr` workflow, this order does not put local CLI seats first. Try every eligible, authorized, healthy cloud agent within the remaining budget before any local CLI seat: Dot accounts, Gemini Agents, Instinct, and other configured cloud agents such as Muse and Claude Duet when they are in the authorized roster and within budget. Use local CLI seats (items 1 and 2) only after those cloud seats cannot fill the remaining votes, or when the review specifically requires local execution. Standalone `/advice` outside `/pr` workflows keeps the order below. Authorization, cold independence, class caps, quorum, deadlines, and assignment budgets are unchanged.
+
 When a required vote is missing, work this list, within the remaining authority, attempt deadlines and dispatch
 budget, before giving the final verdict. The order sets priority and tier admission still binds: launch candidates concurrently
 within a tier, advance to the next tier only when the earlier tiers cannot fill the missing votes, and stop new
