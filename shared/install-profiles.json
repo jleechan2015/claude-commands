@@ -27,7 +27,7 @@
       ]
     },
     "highlights-prw": {
-      "description": "The six highlighted skills plus the PR workflow set",
+      "description": "The highlighted skills plus the PR workflow set",
       "include": [
         "highlights",
         "prw"
