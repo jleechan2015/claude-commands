@@ -77,12 +77,18 @@ their marker lines, when present:
 - The closing-review gist link between
   `<!-- pr-closing-review-gist:begin -->` and `<!-- pr-closing-review-gist:end -->`.
   The block contains only one line: the unlisted gist URL holding the full
-  sanitized closing review, followed by the reviewed head SHA, the closing
-  receipt SHA256, and the reviewer attribution. The closeout driver verifies
-  that the gist text matches the attributed receipt byte-for-byte and that the
-  head, SHA256, and attribution match the stamp. Add or update it only through
-  the guarded write and readback paths above. Extra text, a mismatched receipt,
-  or missing attribution invalidates the projection.
+  sanitized closing review, followed by the pinned gist revision, the reviewed
+  head SHA, the original closing receipt SHA256, the SHA256 of the published
+  sanitized text, and the reviewer attribution. Keep two identities: verify the
+  original receipt SHA256 and attribution privately against the reviewer-channel
+  receipt, and verify the published sanitized bytes against their own recorded
+  SHA256 at the pinned gist revision. When sanitization redacts anything, keep an
+  authorized redaction record that maps the sanitized text to the original receipt
+  and confirms every finding, verdict, and SHA binding is preserved. When nothing
+  is redacted, the sanitized bytes equal the original receipt. Add or update the
+  block only through the guarded write and readback paths in this section. Extra
+  text, a mismatched hash, or missing attribution invalidates the projection. If
+  a faithful sanitized publication is impossible, record `PUBLICATION BLOCKED`.
 
 Markers must each occupy a whole line. Duplicate, nested or unmatched markers
 invalidate the projection. Title and labels are separate from body bytes.
