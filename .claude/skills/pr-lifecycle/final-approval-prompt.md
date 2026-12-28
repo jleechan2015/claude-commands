@@ -15,6 +15,8 @@ snapshots, reviewer and evidence provenance, media and links, and target rules.
 2. For each substantive goal and PR claim, relate code behavior to the
    supporting test or original evidence. Flag undeclared behavior, coverage
    gaps, or contradictions. Assess original findings and receipt eligibility.
+   Never propose adding new guards, fail-closed checks, or unrequested
+   behaviour without explicit user approval.
 3. Check required source quorum, fallback disclosures, identity separation,
    evidence/visual gates, current CI and mergeability against the governing
    route. A passing summary, stage, local author review or pending vote is not
@@ -25,9 +27,11 @@ snapshots, reviewer and evidence provenance, media and links, and target rules.
    route inline and that each matches the reviewed evidence. Report specific visual findings or
    a governing route's explicit exemption. Missing or inaccessible proof is
    WITHHELD.
-5. Return COVERAGE, SPEC-MATCH, DESC-MATCH, CODE, EVIDENCE, VISUAL,
-   MEDIA-INLINE, GATES, BLOCKERS, and an attributable receipt binding all
-   fields in the final-approval contract. Only when every applicable obligation
-   is proven, return FINAL APPROVAL at the full head SHA. Return WITHHELD for
-   an unresolved blocker or unverifiable input. Technical approval is not
+5. Report every supported blocker in this one pass so presentation, index,
+   or metadata defects are not trickled out across repeated rounds. Return
+   COVERAGE, SPEC-MATCH, DESC-MATCH, CODE, EVIDENCE, VISUAL, MEDIA-INLINE,
+   GATES, BLOCKERS, and an attributable receipt binding all fields in the
+   final-approval contract. Only when every applicable obligation is proven,
+   return FINAL APPROVAL at the full head SHA. Return WITHHELD for an
+   unresolved blocker or unverifiable input. Technical approval is not
    permission to merge.

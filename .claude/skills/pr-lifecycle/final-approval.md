@@ -59,6 +59,18 @@ Bind the stamp to the repo and PR, full base and head, effective diff digest,
 applicable governing route and complete counted source, specialist, visual,
 evidence and CI gate snapshot, goal/spec digest, claim-bearing PR-body digest,
 evidence/media identities and hashes, and the external-lane ledger if used.
+Before invoking the first cold closing review, complete one pre-closing
+publication check across all applicable presentation and metadata fields:
+evidence index fields (stage, disposition, candidate head/base, tested/reviewed
+SHAs, timestamps, hashes, and limitations), reviewer and evidence provenance,
+inline media embedding and route-required dimensions (such as desktop
+`1440x900` captures and width `450` inline embeds where applicable under
+the route or repository policy), and visual-seat table headers and rows. If a
+closing review returns `WITHHELD` solely for same-SHA presentation, index, or
+media-embedding defects, batch every reported presentation fix into one body
+update before requesting a single cold re-check rather than fixing one format
+item per round.
+
 Freeze substantive PR-body prose, non-closing obligation records and evidence
 before review. The frozen ledger must link the candidate's authoritative
 [closeout task record](review-records.md#final-closeout-record), which tracks
