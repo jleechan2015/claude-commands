@@ -38,8 +38,9 @@ blocked, report the blocker. All existing authorization and approval limits appl
 
 Use `/cmux-steer` for every cmux handoff. Verify the target and preserve
 drafts. For an idle agent, submit typed input with one explicit Enter, then
-read the same surface after 5–15 seconds. Confirm an acknowledgment or a first
-action tied to that request before reporting pickup. If only your exact
+read the same surface after 5–15 seconds. Record an acknowledgment as receipt only.
+Verify an actual task-specific action before reporting that work started.
+If only your exact
 unsent prompt remains, including wrapped lines, follow the skill’s bounded
 one-Enter recovery and check again. Otherwise report uncertain delivery
 without retyping or submitting a different draft.
