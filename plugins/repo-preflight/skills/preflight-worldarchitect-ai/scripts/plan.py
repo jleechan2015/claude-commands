@@ -31,7 +31,14 @@ def gates(path):
         if path.startswith("mvp_site/prompts/"):
             yield "twins", "Check prompt twins and run scripts/check_prompt_twin_pairing.py"
         if path.endswith((".py", ".json", ".md")):
-            yield "registration", "python3 -m pytest mvp_site/tests/test_gemini_served_schema_acceptance.py"
+            yield "registration", (
+                "python3 -m pytest mvp_site/tests/test_gemini_served_schema_acceptance.py "
+                "mvp_site/tests/test_gemini_schema_acceptance_manifest.py"
+            )
+            yield "schema_version", (
+                "python3 -m pytest mvp_site/tests/test_level_up_causal_evidence.py "
+                "-k test_schema_version_is_pinned_to_the_schema_set"
+            )
             yield "model", ("Decide if served schema changes. Register dynamic enums/bounds and "
                             "prepare testing_mcp/schema/gemini_response_schema_acceptance.py --changed-only --run-dir <new-dir> before authorized calls")
             yield "proof", ("Predeclare boundary input/output and persistence readback. "

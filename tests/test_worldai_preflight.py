@@ -55,7 +55,8 @@ class PlanTest(unittest.TestCase):
     def test_intent_and_refresh(self):
         args = ["--intend", "mvp_site/narrative_response_schema.py"]
         plan = self.plan(*args)
-        self.assertIn("contract", plan["new_or_invalidated"])
+        self.assertTrue({"contract", "hash", "registration", "schema_version", "proof"}
+                        <= set(plan["new_or_invalidated"]))
         with tempfile.TemporaryDirectory(dir=os.getenv("OUTPUT_ROOT")) as folder:
             prev = Path(folder) / "prior.json"
             prev.write_text(json.dumps(plan))
