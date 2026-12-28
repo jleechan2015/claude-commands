@@ -15,8 +15,10 @@ snapshots, reviewer and evidence provenance, media and links, and target rules.
 2. For each substantive goal and PR claim, relate code behavior to the
    supporting test or original evidence. Flag undeclared behavior, coverage
    gaps, or contradictions. Assess original findings and receipt eligibility.
-   Never propose adding new guards, fail-closed checks, or unrequested
-   behaviour without explicit user approval.
+   Never propose adding discretionary, unrequested guards, fail-closed
+   checks, or extra behaviour without explicit user approval; preserve
+   objections grounded in existing safety, access, privacy, or platform
+   obligations.
 3. Check required source quorum, fallback disclosures, identity separation,
    evidence/visual gates, current CI and mergeability against the governing
    route. A passing summary, stage, local author review or pending vote is not
