@@ -2254,8 +2254,8 @@ class InstallerRealProfileTest(unittest.TestCase):
                     targets[path.relative_to(commands).as_posix()] = named[0]
         return targets
 
-    def test_default_profile_is_the_six_highlights_and_no_catalog_profile_exists(self):
-        highlights = {"superpowers-quick", "advice", "redgreen", "4layer", "evidence-review", "harness-engineering"}
+    def test_default_profile_is_the_highlights_set_and_no_catalog_profile_exists(self):
+        highlights = {"superpowers-quick", "superpowers-extended", "se", "advice", "redgreen", "4layer", "evidence-review", "harness-engineering"}
         self.assertEqual(self.data["default_profile"], "highlights")
         self.assertEqual(set(self.data["profiles"]), {"highlights", "highlights-prw", "prw", "web"})
         self.assertEqual(set(self.data["profiles"]["highlights"]["skills"]), highlights)
