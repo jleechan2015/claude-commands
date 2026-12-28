@@ -30,8 +30,11 @@ Authority comes from `~/.claude/SHARED.md` under “Attention limit: warn, then
 split”, “Resource admission” and “Reading a cmux terminal before deciding”.
 
 When context is nearly full or you can no longer track concurrent work reliably,
-warn the user before splitting the work. Check resource limits first. If capacity
-allows, start new cmux surfaces in the same workspace using the same CLI type.
+warn the user before splitting the work. Check resource limits and confirm that
+cmux and `/cmux-steer` are available. If either is missing, name the missing
+prerequisite, keep the current owner and continue only work that fits safely.
+When both are available and capacity allows, start new cmux surfaces in the
+same workspace using the same CLI type.
 Give each a distinct task with one writer per file. Confirm each surface has
 started its assignment and report its ID and task to the user. If a split is
 blocked, report the blocker. All existing authorization and approval limits apply.
@@ -40,10 +43,9 @@ Use `/cmux-steer` for every cmux handoff. Verify the target and preserve
 drafts. For an idle agent, submit typed input with one explicit Enter, then
 read the same surface after 5–15 seconds. Record an acknowledgment as receipt only.
 Verify an actual task-specific action before reporting that work started.
-If only your exact
-unsent prompt remains, including wrapped lines, follow the skill’s bounded
-one-Enter recovery and check again. Otherwise report uncertain delivery
-without retyping or submitting a different draft.
+If only your exact unsent prompt remains, including wrapped lines, follow
+the skill’s bounded one-Enter recovery and check again. If delivery remains
+uncertain, report it without retyping or submitting a different draft.
 
 ## Workflow
 
