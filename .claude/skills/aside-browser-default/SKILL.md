@@ -88,7 +88,7 @@ Before saying "Aside is broken", classify which layer is actually failing:
    - a specific `openTab()` or profile bridge may fail
 3. **Transport healthy, auth/UI blocking**
    - page loads, but the site is at login, consent, or chooser state
-   - try one-click continuations, and on pre-filled email screens (e.g., Apple ID / App Store Connect in Aside) click `Continue` and submit Aside's autofilled `Sign In` once before declaring a hard blocker; stop if `Continue` reveals an empty password field, Passkey, or CAPTCHA, or if submitting `Sign In` produces rejected credentials, CAPTCHA, Passkey, or a 2FA challenge
+   - try one-click continuations, and on pre-filled email screens (e.g., Apple ID / App Store Connect in Aside) click `Continue` and submit Aside's autofilled `Sign In` once before declaring a hard blocker; follow the [verification guidance](../browser-control/aside-only.md) when the site asks for another sign-in step
 4. **Transport unhealthy**
    - CLI/MCP init itself fails
 5. **Runtime split-brain**
