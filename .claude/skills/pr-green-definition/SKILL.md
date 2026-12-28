@@ -38,7 +38,7 @@ Classify the complete current-head diff by actual effects, not file extension or
 
 ## No-CI exception — a check that cannot run is not a check to wait on
 
-For an individual skipped job in a matching workflow, use the job-level rule below. For absent CI, do not sleep-poll. The absence exception (`CI NOT APPLICABLE`) requires bounded proof of one case: no workflow matches the changed paths under both trusted base and candidate rules; zero eligible runners; repeated observations show every eligible runner busy while the check remains `QUEUED`/`PENDING`; or a no-start rollup is explained by that same capacity evidence. Resolve workflow filters, labels, runner group, repository access and eligible pool as applicable; a directory listing, one busy snapshot or a stuck rollup alone is insufficient. Otherwise Gate 1 stays unproven.
+For an individual skipped job in a matching workflow, use the job-level rule below. For absent CI, do not sleep-poll. The absence exception (`CI NOT APPLICABLE`) requires bounded proof of one case: neither the trusted base nor the candidate has a workflow matching the changed paths; zero eligible runners; repeated observations show every eligible runner busy while the check remains `QUEUED`/`PENDING`; or a no-start rollup is explained by that same capacity evidence. Resolve workflow filters, labels, runner group, repository access and eligible pool as applicable; a directory listing, one busy snapshot or a stuck rollup alone is insufficient. Otherwise Gate 1 stays unproven.
 
 For a qualifying case, run the actual workflow command (or bounded repository validation when no workflow applies) immediately and record:
 
@@ -65,7 +65,7 @@ Bucket required results as `PASS` only for legacy `SUCCESS` or completed `CheckR
 
 ### Individual required jobs excluded by path
 
-The trusted-base comparison and job-level exclusion checks implement the [owner-approved payment workflow requirements in rev-uhxnc.12](https://github.com/jleechanorg/roadmap/blob/45e34b982b4d56336122f61f7f2575b24691aabb/nextsteps-2026-12-27-payments.md#rev-uhxnc12).
+The user request for the job-level exception was to “accept verified path exclusions as N/A” and “keep failures, cancellations and unexplained skips blocking.” The trusted-base comparison verifies which checks were required before the proposed changes.
 
 Only a completed `CheckRun` with raw conclusion `SKIPPED` can receive **CI NOT APPLICABLE — job excluded by path**. Require all of the following for each job:
 
