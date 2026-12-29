@@ -1015,27 +1015,36 @@ def publish_stamp(
         )
         runs = _parse_strict_pages(checks_raw, list_key="check_runs")
 
-        pinned_ids = set(expected_check_ids or [])
-        if any(isinstance(i, bool) or not isinstance(i, int) or i <= 0 for i in pinned_ids):
+        raw_check_ids = list(expected_check_ids or [])
+        if any(isinstance(i, bool) or not isinstance(i, int) or i <= 0 for i in raw_check_ids):
             raise ValueError("expected_check_ids must contain positive integers")
+        pinned_ids = set(raw_check_ids)
 
-        # Validate legacy commit statuses when present (paginated for >30 contexts).
-        status_by_ctx: dict[str, str] = {}
+        # Validate complete legacy commit statuses (paginated; fail closed on 404/null/truncated).
+        status_by_ctx: dict[str, list[str]] = {}
         try:
-            st_raw = gh_runner(["api", f"repos/{repo}/commits/{head}/status?per_page=100"])
-            st_data = json.loads(st_raw.decode("utf-8"))
-            if not isinstance(st_data, dict):
-                raise ValueError(f"Expected object from commit status API, got {type(st_data).__name__}")
-            st_list = st_data.get("statuses")
-            if st_list is not None and not isinstance(st_list, list):
-                raise ValueError("Expected 'statuses' to be a list")
-            for entry in st_list or []:
-                if not isinstance(entry, dict) or not isinstance(entry.get("context"), str):
-                    raise ValueError("Expected commit status entry with string 'context'")
-                status_by_ctx[entry["context"]] = str(entry.get("state") or "")
+            st_raw = gh_runner(
+                ["api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/status?per_page=100"]
+            )
+            st_pages = json.loads(st_raw.decode("utf-8"))
+            if not isinstance(st_pages, list) or not st_pages:
+                raise ValueError("Expected non-empty page list from commit status API")
+            st_entries = _parse_strict_pages(st_raw, list_key="statuses")
+            expected_total = st_pages[0].get("total_count") if isinstance(st_pages[0], dict) else None
+            if expected_total is not None:
+                if isinstance(expected_total, bool) or not isinstance(expected_total, int) or expected_total < 0:
+                    raise ValueError("Invalid 'total_count' in commit status API response")
+                if len(st_entries) < expected_total:
+                    raise ValueError(
+                        f"Incomplete commit status response: got {len(st_entries)} of {expected_total}"
+                    )
+            for entry in st_entries:
+                ctx_name = entry.get("context")
+                if not isinstance(ctx_name, str) or not ctx_name:
+                    raise ValueError("Expected commit status entry with non-empty string 'context'")
+                status_by_ctx.setdefault(ctx_name, []).append(str(entry.get("state") or ""))
         except Exception as exc:
-            if not _is_not_found_error(exc):
-                raise RuntimeError(f"{label}: failed to query commit statuses: {exc}") from exc
+            raise RuntimeError(f"{label}: failed to query complete commit statuses: {exc}") from exc
 
         def _app_matches(run: dict, required_app_id: int | None) -> bool:
             if required_app_id is None:
@@ -1051,15 +1060,16 @@ def publish_stamp(
         if req_checks:
             for ctx, required_app_id in req_checks:
                 # For unbound required contexts, any non-success legacy status blocks promotion.
-                if required_app_id is None and ctx in status_by_ctx and status_by_ctx[ctx] != "success":
+                legacy_states = status_by_ctx.get(ctx, [])
+                if required_app_id is None and legacy_states and not all(s == "success" for s in legacy_states):
                     raise RuntimeError(
-                        f"{label}: required legacy status '{ctx}' is '{status_by_ctx[ctx]}'"
+                        f"{label}: required legacy status '{ctx}' not all success: {legacy_states}"
                     )
                 matching = [
                     r for r in runs if r.get("name") == ctx and _app_matches(r, required_app_id)
                 ]
                 if not matching:
-                    if required_app_id is None and not pinned_ids and status_by_ctx.get(ctx) == "success":
+                    if required_app_id is None and not pinned_ids and legacy_states and all(s == "success" for s in legacy_states):
                         continue
                     raise RuntimeError(
                         f"{label}: missing required check-run '{ctx}' (app_id={required_app_id})"

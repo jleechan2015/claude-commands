@@ -369,7 +369,7 @@ class _FakeGh:
                 ]
             ).encode("utf-8")
         if "/status" in endpoint:
-            return json.dumps({"state": "success", "statuses": []}).encode("utf-8")
+            return json.dumps([{"state": "success", "statuses": [], "total_count": 0}]).encode("utf-8")
         if "required_status_checks" in endpoint:
             assert "release%2F1.0" in endpoint
             if self.classic_error is not None:
@@ -964,7 +964,7 @@ class PackAndPublishTests(unittest.TestCase):
         gh_leg1 = _FakeGh(body, classic_contexts=["legacy"])
         def leg_bypass(args, *, input_bytes=None, timeout=60):
             if "/status" in args[-1]:
-                return json.dumps({"state": "success", "statuses": [{"context": "legacy", "state": "success"}]}).encode("utf-8")
+                return json.dumps([{"state": "success", "statuses": [{"context": "legacy", "state": "success"}], "total_count": 1}]).encode("utf-8")
             return gh_leg1(args, input_bytes=input_bytes, timeout=timeout)
         with self.assertRaisesRegex(RuntimeError, "missing required check-run 'legacy'"):
             _run(leg_bypass, expected_check_ids=[102])
@@ -973,11 +973,35 @@ class PackAndPublishTests(unittest.TestCase):
         gh_leg2 = _FakeGh(body, classic_contexts=["tests"])
         def leg_fail(args, *, input_bytes=None, timeout=60):
             if "/status" in args[-1]:
-                return json.dumps({"state": "failure", "statuses": [{"context": "tests", "state": "failure"}]}).encode("utf-8")
+                return json.dumps([{"state": "failure", "statuses": [{"context": "tests", "state": "failure"}], "total_count": 1}]).encode("utf-8")
             return gh_leg2(args, input_bytes=input_bytes, timeout=timeout)
-        with self.assertRaisesRegex(RuntimeError, "required legacy status 'tests' is 'failure'"):
+        with self.assertRaisesRegex(RuntimeError, "not all success"):
             _run(leg_fail, expected_check_ids=[101])
         self.assertEqual(gh_leg2.patches, [])
+
+        # Incomplete/null/404 legacy status evidence and duplicate contradictory statuses fail closed.
+        for payload, pattern in (
+            ([{"state": "failure", "statuses": [{"context": "other", "state": "success"}] * 100, "total_count": 101}], "Incomplete commit status"),
+            ([{"state": "success", "statuses": None, "total_count": 0}], "Malformed paginated page"),
+            ([{"state": "failure", "statuses": [{"context": "tests", "state": "failure"}, {"context": "tests", "state": "success"}], "total_count": 2}], "not all success"),
+        ):
+            gh_bad = _FakeGh(body, classic_contexts=["tests"])
+            def bad_st(args, *, input_bytes=None, timeout=60, _p=payload, _g=gh_bad):
+                if "/status" in args[-1]:
+                    return json.dumps(_p).encode("utf-8")
+                return _g(args, input_bytes=input_bytes, timeout=timeout)
+            with self.assertRaisesRegex(RuntimeError, pattern):
+                _run(bad_st, expected_check_ids=[101])
+            self.assertEqual(gh_bad.patches, [])
+
+        gh_404 = _FakeGh(body, classic_contexts=["tests"])
+        def st_404(args, *, input_bytes=None, timeout=60):
+            if "/status" in args[-1]:
+                raise subprocess.CalledProcessError(1, ["gh"], stderr=b"HTTP 404 Not Found")
+            return gh_404(args, input_bytes=input_bytes, timeout=timeout)
+        with self.assertRaisesRegex(RuntimeError, "complete commit statuses"):
+            _run(st_404, expected_check_ids=[101])
+        self.assertEqual(gh_404.patches, [])
 
     def test_publish_rejects_mismatched_closing_gist_bindings(self):
         receipt = _valid_receipt()
