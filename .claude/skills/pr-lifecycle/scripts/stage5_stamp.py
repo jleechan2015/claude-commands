@@ -379,16 +379,29 @@ def validate_receipt(
     return errors
 
 
-def _parse_strict_pages(raw_json: bytes, list_key: str | None = None) -> list[dict]:
-    """Decode `--paginate --slurp` JSON strictly, rejecting malformed pages/entries."""
+def _parse_strict_pages(
+    raw_json: bytes,
+    list_key: str | None = None,
+    *,
+    require_total_count: bool = False,
+) -> list[dict]:
+    """Decode `--paginate --slurp` JSON strictly, rejecting malformed or incomplete pages."""
     pages = json.loads(raw_json.decode("utf-8"))
     if not isinstance(pages, list):
         raise RuntimeError(f"Malformed paginated API response: expected list, got {type(pages).__name__}")
+    if require_total_count and not pages:
+        raise RuntimeError("Malformed paginated API response: expected at least one page")
     out: list[dict] = []
+    totals: list[int] = []
     for page in pages:
         if list_key is not None:
             if not isinstance(page, dict) or not isinstance(page.get(list_key), list):
                 raise RuntimeError(f"Malformed paginated page: expected object with list '{list_key}'")
+            if require_total_count:
+                tc = page.get("total_count")
+                if isinstance(tc, bool) or not isinstance(tc, int) or tc < 0:
+                    raise RuntimeError("Malformed paginated page: missing or invalid 'total_count'")
+                totals.append(tc)
             items = page[list_key]
         else:
             if not isinstance(page, list):
@@ -398,6 +411,11 @@ def _parse_strict_pages(raw_json: bytes, list_key: str | None = None) -> list[di
             if not isinstance(entry, dict):
                 raise RuntimeError("Malformed paginated entry: expected object")
             out.append(entry)
+    if require_total_count:
+        if len(set(totals)) != 1:
+            raise RuntimeError(f"Inconsistent 'total_count' across pages: {totals}")
+        if len(out) < totals[0]:
+            raise RuntimeError(f"Incomplete paginated response: got {len(out)} of {totals[0]}")
     return out
 
 
@@ -459,10 +477,13 @@ def _fetch_required_checks(
         )
         for rule in _parse_strict_pages(raw):
             if rule.get("type") == "required_status_checks":
-                req_checks = (rule.get("parameters") or {}).get("required_status_checks")
-                if req_checks is not None and not isinstance(req_checks, list):
-                    raise ValueError("Expected ruleset 'required_status_checks' to be a list")
-                for chk in req_checks or []:
+                params = rule.get("parameters")
+                if not isinstance(params, dict) or not isinstance(params.get("required_status_checks"), list):
+                    raise ValueError(
+                        "Expected ruleset 'parameters.required_status_checks' to be a list"
+                    )
+                req_checks = params["required_status_checks"]
+                for chk in req_checks:
                     if not isinstance(chk, dict) or not isinstance(chk.get("context"), str) or not chk["context"].strip():
                         raise ValueError("Expected ruleset check entry with non-empty string 'context'")
                     int_id = chk.get("integration_id")
@@ -1013,7 +1034,7 @@ def publish_stamp(
         checks_raw = gh_runner(
             ["api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/check-runs?per_page=100"]
         )
-        runs = _parse_strict_pages(checks_raw, list_key="check_runs")
+        runs = _parse_strict_pages(checks_raw, list_key="check_runs", require_total_count=True)
 
         raw_check_ids = list(expected_check_ids or [])
         if any(isinstance(i, bool) or not isinstance(i, int) or i <= 0 for i in raw_check_ids):
@@ -1026,21 +1047,10 @@ def publish_stamp(
             st_raw = gh_runner(
                 ["api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/status?per_page=100"]
             )
-            st_pages = json.loads(st_raw.decode("utf-8"))
-            if not isinstance(st_pages, list) or not st_pages:
-                raise ValueError("Expected non-empty page list from commit status API")
-            st_entries = _parse_strict_pages(st_raw, list_key="statuses")
-            expected_total = st_pages[0].get("total_count") if isinstance(st_pages[0], dict) else None
-            if expected_total is not None:
-                if isinstance(expected_total, bool) or not isinstance(expected_total, int) or expected_total < 0:
-                    raise ValueError("Invalid 'total_count' in commit status API response")
-                if len(st_entries) < expected_total:
-                    raise ValueError(
-                        f"Incomplete commit status response: got {len(st_entries)} of {expected_total}"
-                    )
+            st_entries = _parse_strict_pages(st_raw, list_key="statuses", require_total_count=True)
             for entry in st_entries:
                 ctx_name = entry.get("context")
-                if not isinstance(ctx_name, str) or not ctx_name:
+                if not isinstance(ctx_name, str) or not ctx_name.strip():
                     raise ValueError("Expected commit status entry with non-empty string 'context'")
                 status_by_ctx.setdefault(ctx_name, []).append(str(entry.get("state") or ""))
         except Exception as exc:

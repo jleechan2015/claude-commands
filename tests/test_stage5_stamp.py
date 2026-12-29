@@ -343,6 +343,7 @@ class _FakeGh:
             return json.dumps(
                 [
                     {
+                        "total_count": 2,
                         "check_runs": [
                             {
                                 "id": 101,
@@ -353,9 +354,10 @@ class _FakeGh:
                                 "html_url": "https://example.com/check/1",
                                 "app": {"id": 17},
                             }
-                        ]
+                        ],
                     },
                     {
+                        "total_count": 2,
                         "check_runs": [
                             {
                                 "id": 102,
@@ -364,7 +366,7 @@ class _FakeGh:
                                 "conclusion": "success",
                                 "app": {"id": 17},
                             }
-                        ]
+                        ],
                     },
                 ]
             ).encode("utf-8")
@@ -863,7 +865,7 @@ class PackAndPublishTests(unittest.TestCase):
         def neutral_runner(args, *, input_bytes=None, timeout=60):
             if "check-runs" in args[-1]:
                 return json.dumps(
-                    [{"check_runs": [{"id": 101, "name": "tests", "status": "completed", "conclusion": "neutral"}]}]
+                    [{"total_count": 1, "check_runs": [{"id": 101, "name": "tests", "status": "completed", "conclusion": "neutral"}]}]
                 ).encode("utf-8")
             return gh_neutral(args, input_bytes=input_bytes, timeout=timeout)
         with self.assertRaisesRegex(RuntimeError, "not completed success"):
@@ -877,7 +879,7 @@ class PackAndPublishTests(unittest.TestCase):
                 return json.dumps({"checks": [{"context": "tests", "app_id": 1}]}).encode("utf-8")
             if "check-runs" in args[-1]:
                 return json.dumps(
-                    [{"check_runs": [{"id": 101, "name": "tests", "status": "completed", "conclusion": "success", "app": {"id": True}}]}]
+                    [{"total_count": 1, "check_runs": [{"id": 101, "name": "tests", "status": "completed", "conclusion": "success", "app": {"id": True}}]}]
                 ).encode("utf-8")
             return gh_app(args, input_bytes=input_bytes, timeout=timeout)
         with self.assertRaisesRegex(RuntimeError, "missing required check-run"):
@@ -888,7 +890,7 @@ class PackAndPublishTests(unittest.TestCase):
         gh_empty = _FakeGh(body, classic_contexts=[])
         def empty_runner(args, *, input_bytes=None, timeout=60):
             if "check-runs" in args[-1]:
-                return json.dumps([{"check_runs": []}]).encode("utf-8")
+                return json.dumps([{"total_count": 0, "check_runs": []}]).encode("utf-8")
             return gh_empty(args, input_bytes=input_bytes, timeout=timeout)
         with self.assertRaisesRegex(RuntimeError, "expected-check-id"):
             _run(empty_runner)
@@ -899,7 +901,7 @@ class PackAndPublishTests(unittest.TestCase):
         def rep_runner(args, *, input_bytes=None, timeout=60):
             if "check-runs" in args[-1]:
                 return json.dumps(
-                    [{"check_runs": [{"id": 999, "name": "tests", "status": "completed", "conclusion": "success", "app": {"id": 17}}]}]
+                    [{"total_count": 1, "check_runs": [{"id": 999, "name": "tests", "status": "completed", "conclusion": "success", "app": {"id": 17}}]}]
                 ).encode("utf-8")
             return gh_rep(args, input_bytes=input_bytes, timeout=timeout)
         with self.assertRaisesRegex(RuntimeError, "pinned check-run"):
@@ -930,10 +932,11 @@ class PackAndPublishTests(unittest.TestCase):
                 return json.dumps(
                     [
                         {
+                            "total_count": 2,
                             "check_runs": [
                                 {"id": 101, "name": "tests", "status": "completed", "conclusion": "success", "app": {"id": 17}},
                                 {"id": 202, "name": "advisory-bot", "status": "completed", "conclusion": "failure"},
-                            ]
+                            ],
                         }
                     ]
                 ).encode("utf-8")
@@ -979,9 +982,12 @@ class PackAndPublishTests(unittest.TestCase):
             _run(leg_fail, expected_check_ids=[101])
         self.assertEqual(gh_leg2.patches, [])
 
-        # Incomplete/null/404 legacy status evidence and duplicate contradictory statuses fail closed.
+        # Incomplete/null/404 legacy status evidence, inconsistent totals, truncated check-runs, and null ruleset parameters fail closed.
         for payload, pattern in (
-            ([{"state": "failure", "statuses": [{"context": "other", "state": "success"}] * 100, "total_count": 101}], "Incomplete commit status"),
+            ([{"state": "failure", "statuses": [{"context": "other", "state": "success"}] * 100, "total_count": 101}], "Incomplete paginated response"),
+            ([{"state": "failure", "statuses": [{"context": "other", "state": "success"}] * 100}], "missing or invalid 'total_count'"),
+            ([{"state": "failure", "statuses": [{"context": "other", "state": "success"}] * 100, "total_count": None}], "missing or invalid 'total_count'"),
+            ([{"state": "success", "statuses": [{"context": "a", "state": "success"}] * 100, "total_count": 101}, {"state": "success", "statuses": [{"context": "b", "state": "success"}], "total_count": 102}], "Inconsistent 'total_count'"),
             ([{"state": "success", "statuses": None, "total_count": 0}], "Malformed paginated page"),
             ([{"state": "failure", "statuses": [{"context": "tests", "state": "failure"}, {"context": "tests", "state": "success"}], "total_count": 2}], "not all success"),
         ):
@@ -993,6 +999,25 @@ class PackAndPublishTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, pattern):
                 _run(bad_st, expected_check_ids=[101])
             self.assertEqual(gh_bad.patches, [])
+
+        # Truncated check-runs and ruleset parameters=null fail closed.
+        gh_tr = _FakeGh(body)
+        def tr_runs(args, *, input_bytes=None, timeout=60):
+            if "check-runs" in args[-1]:
+                return json.dumps([{"total_count": 101, "check_runs": [{"id": 101, "name": "tests", "status": "completed", "conclusion": "success", "app": {"id": 17}}]}]).encode("utf-8")
+            return gh_tr(args, input_bytes=input_bytes, timeout=timeout)
+        with self.assertRaisesRegex(RuntimeError, "Incomplete paginated response"):
+            _run(tr_runs, expected_check_ids=[101])
+        self.assertEqual(gh_tr.patches, [])
+
+        gh_nr = _FakeGh(body)
+        def null_rule(args, *, input_bytes=None, timeout=60):
+            if "rules/branches/" in args[-1]:
+                return json.dumps([[{"type": "required_status_checks", "parameters": None}]]).encode("utf-8")
+            return gh_nr(args, input_bytes=input_bytes, timeout=timeout)
+        with self.assertRaisesRegex(RuntimeError, "parameters.required_status_checks"):
+            _run(null_rule, expected_check_ids=[101])
+        self.assertEqual(gh_nr.patches, [])
 
         gh_404 = _FakeGh(body, classic_contexts=["tests"])
         def st_404(args, *, input_bytes=None, timeout=60):
