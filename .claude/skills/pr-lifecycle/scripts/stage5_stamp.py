@@ -180,7 +180,7 @@ def _validate_closing_gist_line(
         raise ValueError("pr-closing-review-gist field 5 must be a 64-hex sanitized text SHA-256")
     if not attribution:
         raise ValueError("pr-closing-review-gist field 6 must be non-empty reviewer attribution")
-    if expected_reviewer is not None and attribution != expected_reviewer:
+    if expected_reviewer is not None and attribution != expected_reviewer.strip():
         raise ValueError("pr-closing-review-gist attribution does not match expected reviewer")
 
 
@@ -428,8 +428,9 @@ def _fetch_required_contexts(repo: str, base_branch: str, gh_runner: GhRunner) -
         if raw_checks is not None and not isinstance(raw_checks, list):
             raise ValueError("Expected branch protection 'checks' to be a list")
         for chk in raw_checks or []:
-            if isinstance(chk, dict) and isinstance(chk.get("context"), str) and chk["context"]:
-                contexts.add(chk["context"])
+            if not isinstance(chk, dict) or not isinstance(chk.get("context"), str) or not chk["context"]:
+                raise ValueError("Expected branch protection check entry with non-empty string 'context'")
+            contexts.add(chk["context"])
         status["classic_protection"] = "verified"
     except Exception as exc:
         if _is_not_found_error(exc):
@@ -448,9 +449,13 @@ def _fetch_required_contexts(repo: str, base_branch: str, gh_runner: GhRunner) -
             raise ValueError(f"Expected array from rulesets API, got {type(parsed).__name__}")
         for rule in _flatten_pages(raw):
             if isinstance(rule, dict) and rule.get("type") == "required_status_checks":
-                for chk in (rule.get("parameters") or {}).get("required_status_checks") or []:
-                    if isinstance(chk, dict) and chk.get("context"):
-                        contexts.add(str(chk["context"]))
+                req_checks = (rule.get("parameters") or {}).get("required_status_checks")
+                if req_checks is not None and not isinstance(req_checks, list):
+                    raise ValueError("Expected ruleset 'required_status_checks' to be a list")
+                for chk in req_checks or []:
+                    if not isinstance(chk, dict) or not isinstance(chk.get("context"), str) or not chk["context"]:
+                        raise ValueError("Expected ruleset check entry with non-empty string 'context'")
+                    contexts.add(chk["context"])
         status["rulesets"] = "verified"
     except Exception as exc:
         if _is_not_found_error(exc):
@@ -933,8 +938,8 @@ def publish_stamp(
     mode: str,
     exclusive_owner: bool = False,
     lock_path: Path | None = None,
-    expected_receipt_sha256: str | None = None,
-    expected_reviewer: str | None = None,
+    expected_receipt_sha256: str,
+    expected_reviewer: str,
     sleep_seconds: float = 0.0,
     gh_runner: GhRunner = default_gh_runner,
 ) -> dict:
@@ -953,14 +958,17 @@ def publish_stamp(
     _validate_sha40(head, "head")
     _validate_sha40(base, "base")
     _validate_sha64(claim_sha, "claim_sha256")
-    if expected_receipt_sha256 is not None:
-        _validate_sha64(expected_receipt_sha256, "expected_receipt_sha256")
+    if not isinstance(expected_receipt_sha256, str) or not SHA64_RE.match(expected_receipt_sha256):
+        raise ValueError("expected_receipt_sha256 must be a valid 64-char lowercase hex SHA-256")
+    if not isinstance(expected_reviewer, str) or not expected_reviewer.strip():
+        raise ValueError("expected_reviewer must be a non-empty reviewer identity")
+    reviewer_id = expected_reviewer.strip()
 
     rec_errors = validate_receipt(
         receipt_text,
         head,
         expected_sha256=expected_receipt_sha256,
-        expected_reviewer=expected_reviewer,
+        expected_reviewer=reviewer_id,
     )
     if rec_errors:
         raise RuntimeError("Invalid receipt: " + "; ".join(rec_errors))
@@ -968,19 +976,59 @@ def publish_stamp(
     def _fetch_pr() -> dict:
         return json.loads(gh_runner(["api", f"repos/{repo}/pulls/{pr_number}"]).decode("utf-8"))
 
+    def _verify_readiness(pr_obj: dict, label: str) -> None:
+        if pr_obj.get("draft") is not False:
+            raise RuntimeError(f"{label}: PR #{pr_number} is still draft")
+        if pr_obj.get("mergeable") is not True:
+            raise RuntimeError(f"{label}: PR #{pr_number} mergeable={pr_obj.get('mergeable')}")
+        if pr_obj.get("mergeable_state") != "clean":
+            raise RuntimeError(
+                f"{label}: PR #{pr_number} mergeable_state={pr_obj.get('mergeable_state')}"
+            )
+        base_ref = (pr_obj.get("base") or {}).get("ref") or "main"
+        req_contexts, _ = _fetch_required_contexts(repo, base_ref, gh_runner)
+        checks_raw = gh_runner(
+            ["api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/check-runs?per_page=100"]
+        )
+        runs = _flatten_pages(checks_raw, list_key="check_runs")
+        by_name: dict[str, list[dict]] = {}
+        for run in runs:
+            name = run.get("name")
+            if isinstance(name, str) and name:
+                by_name.setdefault(name, []).append(run)
+        ok_conclusions = {"success", "neutral", "skipped"}
+        bad_conclusions = {"failure", "cancelled", "timed_out", "action_required", "startup_failure"}
+        for name, group in by_name.items():
+            for run in group:
+                if run.get("status") == "completed" and run.get("conclusion") in bad_conclusions:
+                    raise RuntimeError(
+                        f"{label}: check-run '{name}' failed ({run.get('conclusion')})"
+                    )
+        for ctx in req_contexts:
+            group = by_name.get(ctx, [])
+            if not group:
+                raise RuntimeError(f"{label}: missing required check-run '{ctx}'")
+            if not any(
+                r.get("status") == "completed" and r.get("conclusion") in ok_conclusions
+                for r in group
+            ):
+                raise RuntimeError(f"{label}: required check-run '{ctx}' not completed green")
+
     actual_receipt_sha256 = _sha256_text(receipt_text)
-    def _assert_tuple(pr_obj: dict, label: str) -> tuple[str, dict[str, int], dict[str, dict]]:
+    def _assert_tuple(pr_obj: dict, label: str, *, check_readiness: bool = False) -> tuple[str, dict[str, int], dict[str, dict]]:
         if pr_obj.get("state") != "open":
             raise RuntimeError(f"{label}: PR #{pr_number} is not open (state={pr_obj.get('state')})")
         if pr_obj["head"]["sha"] != head:
             raise RuntimeError(f"{label}: head mismatch live={pr_obj['head']['sha']} expected={head}")
         if pr_obj["base"]["sha"] != base:
             raise RuntimeError(f"{label}: base mismatch live={pr_obj['base']['sha']} expected={base}")
+        if check_readiness:
+            _verify_readiness(pr_obj, label)
         c_sha, counts, blocks = compute_claim_sha256(
             pr_obj.get("body") or "",
             expected_head=head,
             expected_receipt_sha256=actual_receipt_sha256,
-            expected_reviewer=expected_reviewer,
+            expected_reviewer=reviewer_id,
         )
         if c_sha != claim_sha:
             raise RuntimeError(f"{label}: claim_sha256 mismatch live={c_sha} expected={claim_sha}")
@@ -1007,7 +1055,7 @@ def publish_stamp(
         pr = _fetch_pr()
         body = pr.get("body") or ""
         initial_updated_at = pr.get("updated_at")
-        _, counts, blocks = _assert_tuple(pr, "pre-build")
+        _, counts, blocks = _assert_tuple(pr, "pre-build", check_readiness=(mode == "final-ready"))
         lines = body.split("\n")
         stage_blk = blocks["pr-final-stage"]
         eol = _line_eol(lines, stage_blk["start"], body)
@@ -1073,7 +1121,7 @@ def publish_stamp(
             after = _fetch_pr()
             if not after.get("updated_at"):
                 raise RuntimeError("readback missing updated_at")
-            readback_claim, _, _ = _assert_tuple(after, "readback")
+            readback_claim, _, _ = _assert_tuple(after, "readback", check_readiness=(mode == "final-ready"))
             if after.get("body") != new_body:
                 raise RuntimeError("Post-PATCH readback body mismatch")
         except Exception as exc:
@@ -1175,8 +1223,8 @@ def _build_parser() -> argparse.ArgumentParser:
     pub_p.add_argument("--base", required=True)
     pub_p.add_argument("--claim-sha", required=True)
     pub_p.add_argument("--receipt", required=True, type=Path)
-    pub_p.add_argument("--receipt-sha256")
-    pub_p.add_argument("--reviewer")
+    pub_p.add_argument("--receipt-sha256", required=True)
+    pub_p.add_argument("--reviewer", required=True)
     pub_p.add_argument("--mode", required=True, choices=("receipt", "final-ready"))
     pub_p.add_argument("--exclusive-owner", action="store_true")
     pub_p.add_argument("--lock-file", type=Path)

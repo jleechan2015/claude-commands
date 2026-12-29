@@ -496,6 +496,36 @@ class PackAndPublishTests(unittest.TestCase):
                 claim_sha=claim,
                 receipt_text=_valid_receipt(),
                 mode="receipt",
+                expected_receipt_sha256=hashlib.sha256(_valid_receipt().encode("utf-8")).hexdigest(),
+                expected_reviewer="reviewer-seat",
+                gh_runner=fake_gh,
+            )
+        with self.assertRaisesRegex(ValueError, "expected_receipt_sha256"):
+            stage5_stamp.publish_stamp(
+                repo="org/repo",
+                pr_number=42,
+                head=HEAD,
+                base=BASE,
+                claim_sha=claim,
+                receipt_text=_valid_receipt(),
+                mode="receipt",
+                exclusive_owner=True,
+                expected_receipt_sha256="",
+                expected_reviewer="reviewer-seat",
+                gh_runner=fake_gh,
+            )
+        with self.assertRaisesRegex(ValueError, "expected_reviewer"):
+            stage5_stamp.publish_stamp(
+                repo="org/repo",
+                pr_number=42,
+                head=HEAD,
+                base=BASE,
+                claim_sha=claim,
+                receipt_text=_valid_receipt(),
+                mode="receipt",
+                exclusive_owner=True,
+                expected_receipt_sha256=hashlib.sha256(_valid_receipt().encode("utf-8")).hexdigest(),
+                expected_reviewer="",
                 gh_runner=fake_gh,
             )
         with self.assertRaisesRegex(RuntimeError, "Invalid receipt"):
@@ -508,6 +538,8 @@ class PackAndPublishTests(unittest.TestCase):
                 receipt_text="WITHHELD",
                 mode="receipt",
                 exclusive_owner=True,
+                expected_receipt_sha256=hashlib.sha256(b"WITHHELD").hexdigest(),
+                expected_reviewer="reviewer-seat",
                 gh_runner=fake_gh,
             )
         self.assertEqual(fake_gh.patches, [])
@@ -567,6 +599,7 @@ class PackAndPublishTests(unittest.TestCase):
                 gh_obj.body = body + "concurrent\n"
 
         fake_gh.on_before_patch = mutate_before_patch
+        rec_sha = hashlib.sha256(receipt.encode("utf-8")).hexdigest()
         with self.assertRaisesRegex(RuntimeError, "moved before PATCH"):
             stage5_stamp.publish_stamp(
                 repo="org/repo",
@@ -577,6 +610,8 @@ class PackAndPublishTests(unittest.TestCase):
                 receipt_text=receipt,
                 mode="receipt",
                 exclusive_owner=True,
+                expected_receipt_sha256=rec_sha,
+                expected_reviewer="reviewer-seat",
                 gh_runner=fake_gh,
             )
         self.assertEqual(fake_gh.patches, [])
@@ -598,11 +633,14 @@ class PackAndPublishTests(unittest.TestCase):
                     receipt_text=receipt,
                     mode="receipt",
                     exclusive_owner=True,
+                    expected_receipt_sha256=rec_sha,
+                    expected_reviewer="reviewer-seat",
                     gh_runner=gh2,
                 )
 
     def test_publish_withdraws_final_ready_on_readback_body_drift(self):
         receipt = _valid_receipt()
+        rec_sha = hashlib.sha256(receipt.encode("utf-8")).hexdigest()
         body = _base_body(stamp=receipt)
         claim = stage5_stamp.compute_claim_sha256(body)[0]
         gh = _FakeGh(body)
@@ -622,6 +660,8 @@ class PackAndPublishTests(unittest.TestCase):
                 receipt_text=receipt,
                 mode="final-ready",
                 exclusive_owner=True,
+                expected_receipt_sha256=rec_sha,
+                expected_reviewer="reviewer-seat",
                 gh_runner=gh,
             )
         # Withdrawal PATCH reverted FINAL_READY back to WITHHELD and was verified.
@@ -630,6 +670,7 @@ class PackAndPublishTests(unittest.TestCase):
 
     def test_publish_reports_uncertain_readiness_on_fetch_or_withdrawal_failure(self):
         receipt = _valid_receipt()
+        rec_sha = hashlib.sha256(receipt.encode("utf-8")).hexdigest()
         body = _base_body(stamp=receipt)
         claim = stage5_stamp.compute_claim_sha256(body)[0]
 
@@ -649,6 +690,8 @@ class PackAndPublishTests(unittest.TestCase):
                 receipt_text=receipt,
                 mode="final-ready",
                 exclusive_owner=True,
+                expected_receipt_sha256=rec_sha,
+                expected_reviewer="reviewer-seat",
                 gh_runner=runner_timeout,
             )
 
@@ -665,6 +708,8 @@ class PackAndPublishTests(unittest.TestCase):
                 receipt_text=receipt,
                 mode="final-ready",
                 exclusive_owner=True,
+                expected_receipt_sha256=rec_sha,
+                expected_reviewer="reviewer-seat",
                 gh_runner=gh_base,
             )
 
@@ -687,6 +732,8 @@ class PackAndPublishTests(unittest.TestCase):
                 receipt_text=receipt,
                 mode="final-ready",
                 exclusive_owner=True,
+                expected_receipt_sha256=rec_sha,
+                expected_reviewer="reviewer-seat",
                 gh_runner=gh_stuck,
             )
 
@@ -706,10 +753,74 @@ class PackAndPublishTests(unittest.TestCase):
                 receipt_text=receipt,
                 mode="final-ready",
                 exclusive_owner=True,
+                expected_receipt_sha256=rec_sha,
+                expected_reviewer="reviewer-seat",
                 gh_runner=gh_lost,
             )
         self.assertEqual(len(gh_lost.patches), 2)
         self.assertIn("Final status: WITHHELD", gh_lost.body)
+
+    def test_publish_rejects_readiness_drift_before_and_after_promotion(self):
+        receipt = _valid_receipt()
+        rec_sha = hashlib.sha256(receipt.encode("utf-8")).hexdigest()
+        body = _base_body(stamp=receipt)
+        claim = stage5_stamp.compute_claim_sha256(body)[0]
+
+        # Pre-promotion draft blocks PATCH.
+        gh_pre = _FakeGh(body)
+        def pre_draft(args, *, input_bytes=None, timeout=60):
+            out = gh_pre(args, input_bytes=input_bytes, timeout=timeout)
+            if args[-1].endswith("/pulls/42"):
+                d = json.loads(out.decode("utf-8"))
+                d["draft"] = True
+                return json.dumps(d).encode("utf-8")
+            return out
+        with self.assertRaisesRegex(RuntimeError, "still draft"):
+            stage5_stamp.publish_stamp(
+                repo="org/repo",
+                pr_number=42,
+                head=HEAD,
+                base=BASE,
+                claim_sha=claim,
+                receipt_text=receipt,
+                mode="final-ready",
+                exclusive_owner=True,
+                expected_receipt_sha256=rec_sha,
+                expected_reviewer="reviewer-seat",
+                gh_runner=pre_draft,
+            )
+        self.assertEqual(gh_pre.patches, [])
+
+        # Post-promotion readiness drift triggers verified withdrawal back to WITHHELD.
+        gh_post = _FakeGh(body)
+        def post_dirty(args, *, input_bytes=None, timeout=60):
+            out = gh_post(args, input_bytes=input_bytes, timeout=timeout)
+            if args[-1].endswith("/pulls/42") and len(gh_post.patches) == 1 and args[:3] != ["api", "-X", "PATCH"]:
+                d = json.loads(out.decode("utf-8"))
+                # Trigger dirty state only on the initial post-PATCH readback (call #3).
+                if getattr(post_dirty, "triggered", False) is False:
+                    post_dirty.triggered = True
+                    d["draft"] = True
+                    d["mergeable"] = False
+                    d["mergeable_state"] = "dirty"
+                    return json.dumps(d).encode("utf-8")
+            return out
+        with self.assertRaisesRegex(RuntimeError, "withdrawn back to WITHHELD and verified"):
+            stage5_stamp.publish_stamp(
+                repo="org/repo",
+                pr_number=42,
+                head=HEAD,
+                base=BASE,
+                claim_sha=claim,
+                receipt_text=receipt,
+                mode="final-ready",
+                exclusive_owner=True,
+                expected_receipt_sha256=rec_sha,
+                expected_reviewer="reviewer-seat",
+                gh_runner=post_dirty,
+            )
+        self.assertEqual(len(gh_post.patches), 2)
+        self.assertIn("Final status: WITHHELD", gh_post.body)
 
     def test_publish_rejects_mismatched_closing_gist_bindings(self):
         receipt = _valid_receipt()
