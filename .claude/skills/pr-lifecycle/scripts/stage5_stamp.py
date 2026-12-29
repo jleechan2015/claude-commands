@@ -419,6 +419,19 @@ def _parse_strict_pages(
     return out
 
 
+def _assert_unique_check_run_ids(runs: list[dict], label: str) -> dict[int, dict]:
+    """Validate every check-run has a unique non-bool integer ID and return ID -> run map."""
+    by_id: dict[int, dict] = {}
+    for run in runs:
+        rid = run.get("id")
+        if isinstance(rid, bool) or not isinstance(rid, int):
+            raise RuntimeError(f"{label}: missing or invalid check-run ID in paginated response")
+        if rid in by_id:
+            raise RuntimeError(f"{label}: duplicate check-run ID {rid} in paginated response")
+        by_id[rid] = run
+    return by_id
+
+
 def _is_not_found_error(exc: Exception) -> bool:
     if isinstance(exc, subprocess.CalledProcessError):
         stderr = (exc.stderr or b"").decode("utf-8", errors="replace")
@@ -683,7 +696,9 @@ def pack_packet(
     )
     tsv_lines: list[str] = []
     check_summary: dict[str, int] = {}
-    for run in _parse_strict_pages(checks_raw, list_key="check_runs", require_total_count=True):
+    check_runs = _parse_strict_pages(checks_raw, list_key="check_runs", require_total_count=True)
+    _assert_unique_check_run_ids(check_runs, "pack")
+    for run in check_runs:
         status = str(run.get("status") or "")
         conclusion = str(run.get("conclusion") or "")
         app_id = (run.get("app") or {}).get("id") if isinstance(run.get("app"), dict) else ""
@@ -1020,7 +1035,9 @@ def publish_stamp(
     def _fetch_pr() -> dict:
         return json.loads(gh_runner(["api", f"repos/{repo}/pulls/{pr_number}"]).decode("utf-8"))
 
-    def _verify_readiness(pr_obj: dict, label: str) -> None:
+    expected_req_checks: list[tuple[str, int | None]] | None = None
+
+    def _verify_readiness(pr_obj: dict, label: str) -> list[tuple[str, int | None]]:
         if pr_obj.get("draft") is not False:
             raise RuntimeError(f"{label}: PR #{pr_number} is still draft")
         if pr_obj.get("mergeable") is not True:
@@ -1031,17 +1048,15 @@ def publish_stamp(
             )
         base_ref = (pr_obj.get("base") or {}).get("ref") or "main"
         req_checks, _ = _fetch_required_checks(repo, base_ref, gh_runner)
+        if expected_req_checks is not None and req_checks != expected_req_checks:
+            raise RuntimeError(
+                f"{label}: required checks drifted live={req_checks} expected={expected_req_checks}"
+            )
         checks_raw = gh_runner(
             ["api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/check-runs?per_page=100"]
         )
         runs = _parse_strict_pages(checks_raw, list_key="check_runs", require_total_count=True)
-        run_ids = [
-            r.get("id")
-            for r in runs
-            if not isinstance(r.get("id"), bool) and isinstance(r.get("id"), int)
-        ]
-        if len(run_ids) != len(runs) or len(set(run_ids)) != len(runs):
-            raise RuntimeError(f"{label}: duplicate or missing check-run IDs in paginated response")
+        by_id = _assert_unique_check_run_ids(runs, label)
 
         raw_check_ids = list(expected_check_ids or [])
         if any(isinstance(i, bool) or not isinstance(i, int) or i <= 0 for i in raw_check_ids):
@@ -1055,7 +1070,15 @@ def publish_stamp(
                 ["api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/status?per_page=100"]
             )
             st_entries = _parse_strict_pages(st_raw, list_key="statuses", require_total_count=True)
+            seen_st_ids: set[int] = set()
             for entry in st_entries:
+                sid = entry.get("id")
+                if sid is not None:
+                    if isinstance(sid, bool) or not isinstance(sid, int):
+                        raise ValueError("Invalid 'id' in commit status entry")
+                    if sid in seen_st_ids:
+                        raise ValueError(f"Duplicate commit status id {sid} in paginated response")
+                    seen_st_ids.add(sid)
                 ctx_name = entry.get("context")
                 if not isinstance(ctx_name, str) or not ctx_name.strip():
                     raise ValueError("Expected commit status entry with non-empty string 'context'")
@@ -1109,27 +1132,20 @@ def publish_stamp(
                 f"{label}: no required checks configured; pass --expected-check-id for every gating check-run"
             )
 
-        if pinned_ids:
-            by_id: dict[int, list[dict]] = {}
-            for r in runs:
-                rid = r.get("id")
-                if not isinstance(rid, bool) and isinstance(rid, int):
-                    by_id.setdefault(rid, []).append(r)
-            for cid in sorted(pinned_ids):
-                group = by_id.get(cid)
-                if not group:
-                    raise RuntimeError(f"{label}: pinned check-run id {cid} not found")
-                if not all(
-                    r.get("status") == "completed" and r.get("conclusion") == "success"
-                    for r in group
-                ):
-                    states = [(r.get("status"), r.get("conclusion")) for r in group]
-                    raise RuntimeError(
-                        f"{label}: pinned check-run id {cid} not completed success: {states}"
-                    )
+        for cid in sorted(pinned_ids):
+            run = by_id.get(cid)
+            if run is None:
+                raise RuntimeError(f"{label}: pinned check-run id {cid} not found")
+            if run.get("status") != "completed" or run.get("conclusion") != "success":
+                raise RuntimeError(
+                    f"{label}: pinned check-run id {cid} not completed success: "
+                    f"({run.get('status')}, {run.get('conclusion')})"
+                )
+        return req_checks
 
     actual_receipt_sha256 = _sha256_text(receipt_text)
     def _assert_tuple(pr_obj: dict, label: str, *, check_readiness: bool = False) -> tuple[str, dict[str, int], dict[str, dict]]:
+        nonlocal expected_req_checks
         if pr_obj.get("state") != "open":
             raise RuntimeError(f"{label}: PR #{pr_number} is not open (state={pr_obj.get('state')})")
         if pr_obj["head"]["sha"] != head:
@@ -1137,7 +1153,9 @@ def publish_stamp(
         if pr_obj["base"]["sha"] != base:
             raise RuntimeError(f"{label}: base mismatch live={pr_obj['base']['sha']} expected={base}")
         if check_readiness:
-            _verify_readiness(pr_obj, label)
+            observed_req = _verify_readiness(pr_obj, label)
+            if expected_req_checks is None:
+                expected_req_checks = observed_req
         c_sha, counts, blocks = compute_claim_sha256(
             pr_obj.get("body") or "",
             expected_head=head,

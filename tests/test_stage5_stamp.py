@@ -924,9 +924,32 @@ class PackAndPublishTests(unittest.TestCase):
                 page = {"total_count": 2, "check_runs": [{"id": 101, "name": "tests", "status": "completed", "conclusion": "success", "app": {"id": 17}}]}
                 return json.dumps([page, page]).encode("utf-8")
             return gh_dup(args, input_bytes=input_bytes, timeout=timeout)
-        with self.assertRaisesRegex(RuntimeError, "duplicate or missing check-run IDs"):
+        with self.assertRaisesRegex(RuntimeError, "duplicate check-run ID"):
             _run(dup_page_runner, expected_check_ids=[101])
         self.assertEqual(gh_dup.patches, [])
+
+        # Required-check drift after promotion triggers verified withdrawal back to WITHHELD.
+        gh_drift = _FakeGh(body)
+        def req_drift(args, *, input_bytes=None, timeout=60):
+            if "required_status_checks" in args[-1] and len(gh_drift.patches) == 1 and not getattr(req_drift, "done", False):
+                req_drift.done = True
+                return json.dumps({"contexts": []}).encode("utf-8")
+            return gh_drift(args, input_bytes=input_bytes, timeout=timeout)
+        with self.assertRaisesRegex(RuntimeError, "withdrawn back to WITHHELD and verified"):
+            _run(req_drift, expected_check_ids=[101])
+        self.assertEqual(len(gh_drift.patches), 2)
+        self.assertIn("Final status: WITHHELD", gh_drift.body)
+
+        # Duplicate commit status IDs across replayed pages fail closed.
+        gh_dup_st = _FakeGh(body, classic_contexts=["legacy"])
+        def dup_st_runner(args, *, input_bytes=None, timeout=60):
+            if "/status" in args[-1]:
+                page = {"state": "success", "statuses": [{"id": 55, "context": "legacy", "state": "success"}], "total_count": 2}
+                return json.dumps([page, page]).encode("utf-8")
+            return gh_dup_st(args, input_bytes=input_bytes, timeout=timeout)
+        with self.assertRaisesRegex(RuntimeError, "Duplicate commit status id"):
+            _run(dup_st_runner, expected_check_ids=None)
+        self.assertEqual(gh_dup_st.patches, [])
 
         # 5. Dirty state appearing solely on the freshest pre-PATCH fetch produces zero PATCHes.
         gh_prepatch = _FakeGh(body)
