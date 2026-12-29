@@ -33,25 +33,24 @@ GH_ENV = {
 MARKER_NAMES = ("pr-final-stamp", "pr-final-stage", "pr-closing-review-gist")
 ALLOWED_STAGE_LINES = ("Final status: WITHHELD", "Final status: FINAL_READY")
 MAX_PR_BODY_LEN = 65536
-MAX_RECEIPT_CHARS = 2300
+MAX_RECEIPT_CHARS = 2300  # Compact closing-stamp receipt ceiling per workflow caller contract.
 DEFAULT_TIMEOUT = 60
 
-RESERVED_PACKET_FILES = frozenset(
+MANDATORY_PACKET_FILES = frozenset(
     {
         "pr.json",
         "body.md",
         "raw.txt",
         "full.diff",
         "prod-functions.diff",
-        "spec.md",
         "check-runs.tsv",
         "required-contexts.txt",
         "rendered-check.json",
         "comments.json",
         "reviews.json",
-        "SHA256SUMS",
     }
 )
+RESERVED_PACKET_FILES = MANDATORY_PACKET_FILES | frozenset({"spec.md", "SHA256SUMS"})
 
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA64_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -61,11 +60,11 @@ EVIDENCE_VALUE_RE = re.compile(
 )
 SHA256_FIELD_RE = re.compile(
     r"(?:^|[^A-Za-z0-9])(?:[A-Za-z0-9_]*sha[-_]?256)\b[`\"'*|\s:=]+[`\"'*|]*"
-    r"([0-9a-fA-F]{4,})(\.\.\.|…)?(?![0-9a-fA-F])",
+    r"([0-9a-fA-F]{3,})[`\"']?(\.\.\.|…)?(?![0-9a-fA-F])",
     re.IGNORECASE,
 )
 LOCAL_PATH_RE = re.compile(
-    r"(?:^|[\s(`'\"\[=:,])(/(?:Users|home|Volumes|tmp|private/(?:tmp|var)|var/folders)/)",
+    r"(?:^|[\s(`'\"\[<=:,]|file://)(/(?:Users|home|Volumes|tmp|private/(?:tmp|var)|var/folders)/)",
     re.IGNORECASE,
 )
 EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
@@ -77,9 +76,10 @@ VISUAL_NEGATED_RE = re.compile(
 )
 ANY_HEADING_RE = re.compile(r"^#{1,3}\s+")
 TABLE_SEP_RE = re.compile(r"^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$")
-GIST_URL_RE = re.compile(r"^https://gist\.github\.com/[^\s/]+/[0-9a-fA-F]+")
-HEX40_ANY_RE = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])")
-HEX64_ANY_RE = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
+GIST_URL_RE = re.compile(r"^https://gist\.github\.com/[A-Za-z0-9_.-]+/[0-9a-fA-F]+$")
+HEX40_EXACT_RE = re.compile(r"^[0-9a-fA-F]{40}$")
+HEX64_EXACT_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+FENCE_OPEN_RE = re.compile(r"^(`{3,}|~{3,})")
 
 GhRunner = Callable[..., bytes]
 GitRunner = Callable[..., bytes]
@@ -149,26 +149,47 @@ def _validate_sha64(value: str, label: str) -> str:
     return value
 
 
-def _validate_closing_gist_line(line: str) -> None:
+def _validate_closing_gist_line(
+    line: str,
+    *,
+    expected_head: str | None = None,
+    expected_receipt_sha256: str | None = None,
+    expected_reviewer: str | None = None,
+) -> None:
     text = line.rstrip("\r").strip()
-    if not text or not GIST_URL_RE.match(text):
-        raise ValueError("pr-closing-review-gist must be one line starting with a gist URL")
-    if len(HEX64_ANY_RE.findall(text)) < 2:
-        raise ValueError(
-            "pr-closing-review-gist must include original and sanitized 64-hex SHA-256 digests"
-        )
-    if not HEX40_ANY_RE.search(text):
-        raise ValueError("pr-closing-review-gist must include the 40-hex reviewed head SHA")
     tokens = text.split()
-    if len(tokens) < 6:
+    if len(tokens) != 6:
         raise ValueError(
-            "pr-closing-review-gist must include URL, gist revision, head SHA, "
-            "original SHA-256, sanitized SHA-256, and attribution"
+            "pr-closing-review-gist must contain exactly 6 fields: "
+            "URL, gist revision, head SHA, original SHA-256, sanitized SHA-256, and attribution"
         )
+    gist_url, gist_rev, reviewed_head, orig_sha, san_sha, attribution = tokens
+    if not GIST_URL_RE.match(gist_url):
+        raise ValueError("pr-closing-review-gist field 1 must be a full gist URL")
+    if not HEX40_EXACT_RE.match(gist_rev):
+        raise ValueError("pr-closing-review-gist field 2 must be a 40-hex gist revision")
+    if not HEX40_EXACT_RE.match(reviewed_head):
+        raise ValueError("pr-closing-review-gist field 3 must be a 40-hex reviewed head SHA")
+    if expected_head is not None and reviewed_head.lower() != expected_head.lower():
+        raise ValueError("pr-closing-review-gist reviewed head does not match expected head")
+    if not HEX64_EXACT_RE.match(orig_sha):
+        raise ValueError("pr-closing-review-gist field 4 must be a 64-hex original receipt SHA-256")
+    if expected_receipt_sha256 is not None and orig_sha.lower() != expected_receipt_sha256.lower():
+        raise ValueError("pr-closing-review-gist original SHA-256 does not match expected receipt")
+    if not HEX64_EXACT_RE.match(san_sha):
+        raise ValueError("pr-closing-review-gist field 5 must be a 64-hex sanitized text SHA-256")
+    if not attribution:
+        raise ValueError("pr-closing-review-gist field 6 must be non-empty reviewer attribution")
+    if expected_reviewer is not None and attribution != expected_reviewer:
+        raise ValueError("pr-closing-review-gist attribution does not match expected reviewer")
 
 
 def parse_markers(
     body: str,
+    *,
+    expected_head: str | None = None,
+    expected_receipt_sha256: str | None = None,
+    expected_reviewer: str | None = None,
 ) -> tuple[str, dict[str, int], dict[str, dict]]:
     """Parse and strip excluded final-approval marker blocks in one pass.
 
@@ -230,13 +251,29 @@ def parse_markers(
         inner = blocks["pr-closing-review-gist"]["lines"]
         if len(inner) != 1:
             raise ValueError("pr-closing-review-gist block must contain exactly one line")
-        _validate_closing_gist_line(inner[0])
+        _validate_closing_gist_line(
+            inner[0],
+            expected_head=expected_head,
+            expected_receipt_sha256=expected_receipt_sha256,
+            expected_reviewer=expected_reviewer,
+        )
 
     return "\n".join(out_lines), counts, blocks
 
 
-def compute_claim_sha256(body: str) -> tuple[str, dict[str, int], dict[str, dict]]:
-    stripped, counts, blocks = parse_markers(body)
+def compute_claim_sha256(
+    body: str,
+    *,
+    expected_head: str | None = None,
+    expected_receipt_sha256: str | None = None,
+    expected_reviewer: str | None = None,
+) -> tuple[str, dict[str, int], dict[str, dict]]:
+    stripped, counts, blocks = parse_markers(
+        body,
+        expected_head=expected_head,
+        expected_receipt_sha256=expected_receipt_sha256,
+        expected_reviewer=expected_reviewer,
+    )
     return _sha256_text(stripped), counts, blocks
 
 
@@ -245,16 +282,27 @@ def _iter_active_lines(text: str) -> list[tuple[int, str]]:
     out: list[tuple[int, str]] = []
     in_comment = False
     fence_char: str | None = None
+    fence_len = 0
     for lineno, raw in enumerate(text.split("\n"), start=1):
         line = raw.rstrip("\r")
         stripped = line.lstrip()
         if fence_char is not None:
-            if stripped.startswith(fence_char * 3):
+            m_close = FENCE_OPEN_RE.match(stripped)
+            if (
+                m_close
+                and m_close.group(1)[0] == fence_char
+                and len(m_close.group(1)) >= fence_len
+                and not stripped[len(m_close.group(1)) :].strip()
+            ):
                 fence_char = None
+                fence_len = 0
             continue
-        if not in_comment and (stripped.startswith("```") or stripped.startswith("~~~")):
-            fence_char = stripped[0]
-            continue
+        if not in_comment:
+            m_open = FENCE_OPEN_RE.match(stripped)
+            if m_open:
+                fence_char = m_open.group(1)[0]
+                fence_len = len(m_open.group(1))
+                continue
         if in_comment:
             end_pos = line.find("-->")
             if end_pos == -1:
@@ -279,11 +327,9 @@ def _find_invalid_sha256(text: str, source: str) -> list[str]:
             ellipsis = bool(match.group(2))
             if len(token) == 64 and not ellipsis:
                 continue
-            has_digit = bool(re.search(r"[0-9]", token))
-            if (has_digit and len(token) != 64) or (ellipsis and len(token) >= 4):
-                errors.append(
-                    f"Invalid/truncated SHA-256 digest in {source}:{lineno} (len={len(token)})"
-                )
+            errors.append(
+                f"Invalid/truncated SHA-256 digest in {source}:{lineno} (len={len(token)})"
+            )
     return errors
 
 
@@ -306,7 +352,7 @@ def validate_receipt(
             if not RETINA_ASSET_RE.search(em.group(0)):
                 errors.append(f"Receipt contains email address at line {lineno}")
     errors.extend(_find_invalid_sha256(receipt_text, "receipt"))
-    non_empty = [ln.rstrip("\r").strip() for ln in receipt_text.split("\n") if ln.strip()]
+    non_empty = [ln.rstrip("\r") for ln in receipt_text.split("\n") if ln.rstrip("\r")]
     expected_last = f"FINAL APPROVAL at {head}"
     if not non_empty or non_empty[-1] != expected_last:
         errors.append(f"Receipt final non-empty line must equal '{expected_last}'")
@@ -316,8 +362,16 @@ def validate_receipt(
             errors.append(
                 f"Receipt SHA-256 mismatch: actual={actual} expected={expected_sha256}"
             )
-    if expected_reviewer is not None and expected_reviewer not in receipt_text:
-        errors.append("Receipt missing expected reviewer attribution")
+    if expected_reviewer is not None:
+        reviewer = expected_reviewer.strip()
+        if not reviewer:
+            errors.append("Expected reviewer attribution must be non-empty")
+        else:
+            pattern = re.compile(
+                rf"(?<![A-Za-z0-9._-]){re.escape(reviewer)}(?![A-Za-z0-9._-])"
+            )
+            if not pattern.search(receipt_text):
+                errors.append("Receipt missing expected reviewer attribution")
     return errors
 
 
@@ -357,11 +411,12 @@ def _fetch_required_contexts(repo: str, base_branch: str, gh_runner: GhRunner) -
     try:
         raw = gh_runner(["api", f"repos/{repo}/branches/{encoded}/protection/required_status_checks"])
         data = json.loads(raw.decode("utf-8"))
-        if isinstance(data, dict):
-            contexts.update(str(c) for c in data.get("contexts") or [] if c)
-            for chk in data.get("checks") or []:
-                if isinstance(chk, dict) and chk.get("context"):
-                    contexts.add(str(chk["context"]))
+        if not isinstance(data, dict):
+            raise ValueError(f"Expected object from branch protection API, got {type(data).__name__}")
+        contexts.update(str(c) for c in data.get("contexts") or [] if c)
+        for chk in data.get("checks") or []:
+            if isinstance(chk, dict) and chk.get("context"):
+                contexts.add(str(chk["context"]))
         status["classic_protection"] = "verified"
     except Exception as exc:
         if _is_not_found_error(exc):
@@ -372,14 +427,17 @@ def _fetch_required_contexts(repo: str, base_branch: str, gh_runner: GhRunner) -
             ) from exc
 
     try:
-        raw = gh_runner(["api", f"repos/{repo}/rules/branches/{encoded}"])
-        rules = json.loads(raw.decode("utf-8"))
-        if isinstance(rules, list):
-            for rule in rules:
-                if isinstance(rule, dict) and rule.get("type") == "required_status_checks":
-                    for chk in (rule.get("parameters") or {}).get("required_status_checks") or []:
-                        if isinstance(chk, dict) and chk.get("context"):
-                            contexts.add(str(chk["context"]))
+        raw = gh_runner(
+            ["api", "--paginate", "--slurp", f"repos/{repo}/rules/branches/{encoded}?per_page=100"]
+        )
+        parsed = json.loads(raw.decode("utf-8"))
+        if not isinstance(parsed, list):
+            raise ValueError(f"Expected array from rulesets API, got {type(parsed).__name__}")
+        for rule in _flatten_pages(raw):
+            if isinstance(rule, dict) and rule.get("type") == "required_status_checks":
+                for chk in (rule.get("parameters") or {}).get("required_status_checks") or []:
+                    if isinstance(chk, dict) and chk.get("context"):
+                        contexts.add(str(chk["context"]))
         status["rulesets"] = "verified"
     except Exception as exc:
         if _is_not_found_error(exc):
@@ -407,8 +465,9 @@ def _write_sha256sums(out_dir: Path) -> str:
 
 
 def verify_packet_manifest(packet_dir: Path) -> list[str]:
-    """Verify every file in a sealed packet against SHA256SUMS and pr.json."""
+    """Verify mandatory files, safe paths, SHA256SUMS, and pr.json bindings."""
     errors: list[str] = []
+    root = packet_dir.resolve()
     sums_path = packet_dir / "SHA256SUMS"
     if not sums_path.is_file():
         return ["Packet missing SHA256SUMS manifest"]
@@ -421,36 +480,63 @@ def verify_packet_manifest(packet_dir: Path) -> list[str]:
         if len(parts) != 2 or not SHA64_RE.match(parts[0]):
             errors.append(f"Malformed SHA256SUMS line {lineno}")
             continue
-        recorded[parts[1]] = parts[0]
+        digest, rel = parts
+        if rel.startswith("/") or ".." in Path(rel).parts:
+            errors.append(f"Unsafe path in SHA256SUMS line {lineno}: {rel}")
+            continue
+        if rel in recorded:
+            errors.append(f"Duplicate entry in SHA256SUMS: {rel}")
+            continue
+        recorded[rel] = digest
+
+    for required in sorted(MANDATORY_PACKET_FILES):
+        if required not in recorded:
+            errors.append(f"Mandatory packet file missing from SHA256SUMS: {required}")
 
     actual_files = {
         p.relative_to(packet_dir).as_posix()
         for p in packet_dir.rglob("*")
-        if p.is_file() and p.relative_to(packet_dir).as_posix() != "SHA256SUMS"
+        if p.is_file() and not p.is_symlink() and p.relative_to(packet_dir).as_posix() != "SHA256SUMS"
     }
     for extra in sorted(actual_files - recorded.keys()):
         errors.append(f"Unmanifested file in packet: {extra}")
     for rel, digest in sorted(recorded.items()):
         target = packet_dir / rel
-        if not target.is_file():
-            errors.append(f"Missing manifested packet file: {rel}")
+        if target.is_symlink() or not target.is_file():
+            errors.append(f"Missing or symlinked manifested packet file: {rel}")
             continue
-        actual_digest = _sha256_bytes(target.read_bytes())
-        if actual_digest != digest:
+        try:
+            target.resolve().relative_to(root)
+        except ValueError:
+            errors.append(f"Packet manifest path escapes packet directory: {rel}")
+            continue
+        if _sha256_bytes(target.read_bytes()) != digest:
             errors.append(f"Packet manifest hash mismatch for {rel}")
 
     pr_path = packet_dir / "pr.json"
     body_path = packet_dir / "body.md"
     diff_path = packet_dir / "full.diff"
-    if pr_path.is_file() and body_path.is_file():
-        meta = json.loads(_read_utf8_exact(pr_path))
+    if pr_path.is_file():
         try:
-            body_claim, _, _ = compute_claim_sha256(_read_utf8_exact(body_path))
-            if body_claim != meta.get("claim_sha256"):
-                errors.append("Packet body.md claim_sha256 does not match pr.json")
-        except ValueError as exc:
-            errors.append(f"Packet body.md marker error: {exc}")
-        if diff_path.is_file() and _sha256_bytes(diff_path.read_bytes()) != meta.get("diff_sha256"):
+            meta = json.loads(_read_utf8_exact(pr_path))
+        except json.JSONDecodeError as exc:
+            errors.append(f"Corrupt packet pr.json: {exc}")
+            return errors
+        if not isinstance(meta, dict):
+            errors.append("Packet pr.json must be a JSON object")
+            return errors
+        if body_path.is_file():
+            try:
+                body_claim, _, _ = compute_claim_sha256(
+                    _read_utf8_exact(body_path), expected_head=meta.get("head")
+                )
+                if body_claim != meta.get("claim_sha256"):
+                    errors.append("Packet body.md claim_sha256 does not match pr.json")
+            except ValueError as exc:
+                errors.append(f"Packet body.md marker error: {exc}")
+        if not diff_path.is_file():
+            errors.append("Packet missing mandatory full.diff")
+        elif _sha256_bytes(diff_path.read_bytes()) != meta.get("diff_sha256"):
             errors.append("Packet full.diff SHA-256 does not match pr.json")
     return errors
 
@@ -489,6 +575,8 @@ def pack_packet(
     if extra_files:
         seen_names: set[str] = set()
         for src in extra_files:
+            if not src.is_file():
+                raise ValueError(f"Extra file does not exist or is not a file: '{src}'")
             if src.name in RESERVED_PACKET_FILES or src.name in seen_names:
                 raise ValueError(f"Refusing colliding extra file name: '{src.name}'")
             seen_names.add(src.name)
@@ -646,10 +734,9 @@ def _split_table_row(line: str) -> list[str]:
 def _check_visual_findings(body: str, head: str) -> list[str]:
     errors: list[str] = []
     active = [line for _, line in _iter_active_lines(body)]
-    joined = "\n".join(active)
-    requires_visual = (
-        "visual findings required" in joined.lower()
-        and not VISUAL_NEGATED_RE.search(joined)
+    requires_visual = any(
+        "visual findings required" in line.lower() and not VISUAL_NEGATED_RE.search(line)
+        for line in active
     )
     section_start: int | None = None
     for idx, line in enumerate(active):
@@ -756,7 +843,7 @@ def run_preflight(
         )
 
     try:
-        _, counts, blocks = parse_markers(body)
+        _, counts, blocks = parse_markers(body, expected_head=head)
         if counts["pr-final-stage"] != 1:
             checks["marker_state"].append(
                 f"Expected exactly 1 pr-final-stage block, found {counts['pr-final-stage']}"
@@ -945,37 +1032,59 @@ def publish_stamp(
             raise RuntimeError("PR moved before PATCH; aborting without write")
 
         _patch_body(new_body)
-        if sleep_seconds > 0:
-            time.sleep(sleep_seconds)
-        after = _fetch_pr()
+        after: dict | None = None
         try:
-            readback_claim, after_counts, after_blocks = _assert_tuple(after, "readback")
+            if sleep_seconds > 0:
+                time.sleep(sleep_seconds)
+            after = _fetch_pr()
+            if not after.get("updated_at"):
+                raise RuntimeError("readback missing updated_at")
+            readback_claim, _, _ = _assert_tuple(after, "readback")
             if after.get("body") != new_body:
                 raise RuntimeError("Post-PATCH readback body mismatch")
-        except RuntimeError as exc:
-            # Attempt guarded withdrawal only if promoting FINAL_READY and our attempt still owns the body.
+        except Exception as exc:
             if mode == "final-ready":
                 try:
-                    a_body = after.get("body") or ""
-                    _, a_counts, a_blocks = parse_markers(a_body)
+                    rec_pr = _fetch_pr()
+                    r_body = rec_pr.get("body") or ""
+                    _, r_counts, r_blocks = parse_markers(r_body, expected_head=head)
+                    owns_attempt = (
+                        rec_pr.get("state") == "open"
+                        and rec_pr["head"]["sha"] == head
+                        and rec_pr["base"]["sha"] == base
+                        and r_counts["pr-final-stamp"] == 1
+                        and r_counts["pr-final-stage"] == 1
+                        and "\n".join(r_blocks["pr-final-stamp"]["lines"]) == receipt_text
+                        and r_blocks["pr-final-stage"]["lines"][0].rstrip("\r")
+                        == "Final status: FINAL_READY"
+                    )
+                    if not owns_attempt:
+                        raise RuntimeError("withdrawal skipped (state or attempt changed)")
+                    r_lines = r_body.split("\n")
+                    r_eol = _line_eol(r_lines, r_blocks["pr-final-stage"]["start"], r_body)
+                    withdrawn = _replace_stage_line(
+                        r_lines, r_blocks["pr-final-stage"], r_eol, "WITHHELD"
+                    )
+                    _patch_body(withdrawn)
+                    w_after = _fetch_pr()
+                    w_body = w_after.get("body") or ""
+                    _, w_counts, w_blocks = parse_markers(w_body, expected_head=head)
                     if (
-                        after.get("state") == "open"
-                        and after["head"]["sha"] == head
-                        and after["base"]["sha"] == base
-                        and a_counts["pr-final-stamp"] == 1
-                        and a_counts["pr-final-stage"] == 1
-                        and "\n".join(a_blocks["pr-final-stamp"]["lines"]) == receipt_text
-                        and a_blocks["pr-final-stage"]["lines"][0].rstrip("\r") == "Final status: FINAL_READY"
+                        w_after.get("state") != "open"
+                        or w_after["head"]["sha"] != head
+                        or w_after["base"]["sha"] != base
+                        or w_body != withdrawn
+                        or w_counts["pr-final-stamp"] != 1
+                        or "\n".join(w_blocks["pr-final-stamp"]["lines"]) != receipt_text
+                        or w_blocks["pr-final-stage"]["lines"][0].rstrip("\r")
+                        != "Final status: WITHHELD"
                     ):
-                        a_lines = a_body.split("\n")
-                        a_eol = _line_eol(a_lines, a_blocks["pr-final-stage"]["start"], a_body)
-                        _patch_body(
-                            _replace_stage_line(a_lines, a_blocks["pr-final-stage"], a_eol, "WITHHELD")
-                        )
-                except Exception:
+                        raise RuntimeError("withdrawal readback verification failed")
+                except Exception as w_exc:
                     raise RuntimeError(
-                        f"{exc}; UNCERTAIN PUBLIC READINESS — withdrawal unverified"
+                        f"{exc}; UNCERTAIN PUBLIC READINESS — withdrawal unverified ({w_exc})"
                     ) from exc
+                raise RuntimeError(f"{exc}; withdrawn back to WITHHELD and verified") from exc
             raise
 
     return {
@@ -1073,8 +1182,17 @@ def main(argv: list[str] | None = None) -> int:
         if args.packet:
             packet_dir = args.packet
             body_text = _read_utf8_exact(packet_dir / "body.md")
-            pr_meta = json.loads(_read_utf8_exact(packet_dir / "pr.json"))
-            head = args.head or pr_meta["head"]
+            try:
+                pr_meta = json.loads(_read_utf8_exact(packet_dir / "pr.json"))
+            except (OSError, json.JSONDecodeError):
+                pr_meta = {}
+            packet_head = pr_meta.get("head") or ""
+            if args.head and packet_head and args.head != packet_head:
+                print(
+                    f"FAIL packet_manifest\n  - --head {args.head} != packet pr.json head {packet_head}"
+                )
+                return 1
+            head = args.head or packet_head
             comments_path = args.comments or (packet_dir / "comments.json")
             if comments_path.is_file():
                 comments_data = json.loads(_read_utf8_exact(comments_path))

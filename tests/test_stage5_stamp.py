@@ -101,6 +101,10 @@ class MarkerAndClaimDigestTests(unittest.TestCase):
             "arbitrary\nclaim",
             "arbitrary single line",
             f"https://gist.github.com/example/abc rev {HEAD} {FULL_SHA256}",
+            f"https://gist.github.com/example/abc nope {HEAD} {FULL_SHA256} {FULL_SHA256_B} rev",
+            f"https://gist.github.com/example/abc {'1'*40} {OTHER_HEAD} {FULL_SHA256} {FULL_SHA256_B} rev",
+            f"https://gist.github.com/u/abNOTHEX {'1'*40} {HEAD} {FULL_SHA256} {FULL_SHA256_B} rev",
+            f"{GIST_LINE} extra",
         ):
             body = (
                 _base_body()
@@ -108,8 +112,8 @@ class MarkerAndClaimDigestTests(unittest.TestCase):
                 + bad_gist
                 + "\n<!-- pr-closing-review-gist:end -->\n"
             )
-            with self.assertRaises(ValueError):
-                stage5_stamp.parse_markers(body)
+            with self.assertRaises(ValueError, msg=bad_gist):
+                stage5_stamp.parse_markers(body, expected_head=HEAD)
 
         dup = _base_body(stamp="one") + (
             "<!-- pr-final-stamp:begin -->\ntwo\n<!-- pr-final-stamp:end -->\n"
@@ -152,9 +156,13 @@ class PreflightTests(unittest.TestCase):
         )
         self.assertTrue(res["passed"], res)
 
-    def test_ignores_evidence_in_comment_and_checks_negated_visual(self):
+    def test_ignores_evidence_in_comment_and_four_backtick_fence(self):
         comment_only = (
             f"<!-- **Evidence**: https://gist.github.com/example/1 (head {HEAD}) -->\n"
+            "````markdown\n"
+            "```\n"
+            f"**Evidence**: https://gist.github.com/example/2 (head {HEAD})\n"
+            "````\n"
             "No visual findings required.\n"
             "<!-- pr-final-stage:begin -->\nFinal status: WITHHELD\n<!-- pr-final-stage:end -->\n"
         )
@@ -162,6 +170,13 @@ class PreflightTests(unittest.TestCase):
         self.assertFalse(res["passed"])
         self.assertTrue(res["checks"]["evidence_marker"])
         self.assertEqual(res["checks"]["visual_findings"], [])
+
+        mixed_visual = _base_body(
+            extra="No visual findings required for API.\nUI changed: Visual findings required."
+        )
+        res_mv = stage5_stamp.run_preflight(body=mixed_visual, head=HEAD)
+        self.assertFalse(res_mv["passed"])
+        self.assertTrue(res_mv["checks"]["visual_findings"])
 
     def test_visual_table_rejects_stale_head_column_even_with_head_in_notes(self):
         body = _base_body(
@@ -180,6 +195,9 @@ class PreflightTests(unittest.TestCase):
         bad_cases = [
             "receipt_sha256: `deadbeef1234...`",
             "sha256: deadbeef…",
+            "sha256: deadbeef",
+            "sha256: `deadbeef`...",
+            "sha256: 123",
             "sha256: 1234…",
             "**Diff SHA-256**: `abcdef12...`",
             "| sha256 | 12345678 |",
@@ -200,9 +218,27 @@ class PreflightTests(unittest.TestCase):
         bad_neg = f"NOT FINAL APPROVAL at {HEAD}"
         self.assertTrue(stage5_stamp.validate_receipt(bad_neg, HEAD))
         self.assertTrue(stage5_stamp.validate_receipt("WITHHELD", HEAD))
+        self.assertTrue(stage5_stamp.validate_receipt(f"    FINAL APPROVAL at {HEAD}", HEAD))
+        self.assertTrue(
+            stage5_stamp.validate_receipt(
+                f"Reviewer: alpha2\nFINAL APPROVAL at {HEAD}",
+                HEAD,
+                expected_reviewer="alpha",
+            )
+        )
+        self.assertTrue(
+            stage5_stamp.validate_receipt(
+                f"FINAL APPROVAL at {HEAD}",
+                HEAD,
+                expected_reviewer="",
+            )
+        )
 
         for path_sample in (
             "file=/tmp/demo",
+            "file:///tmp/example",
+            "file:///Users/alice/x",
+            "</home/example>",
             "src:/Volumes/disk/file",
             "home=/Users/alice/x",
             "linux=/home/bob/y",
@@ -322,12 +358,16 @@ class _FakeGh:
             assert "release%2F1.0" in endpoint
             return json.dumps(
                 [
-                    {
-                        "type": "required_status_checks",
-                        "parameters": {
-                            "required_status_checks": [{"context": c} for c in self.ruleset_contexts]
-                        },
-                    }
+                    [
+                        {
+                            "type": "required_status_checks",
+                            "parameters": {
+                                "required_status_checks": [
+                                    {"context": c} for c in self.ruleset_contexts
+                                ]
+                            },
+                        }
+                    ]
                 ]
             ).encode("utf-8")
         if "issues/42/comments" in endpoint:
@@ -368,6 +408,16 @@ class PackAndPublishTests(unittest.TestCase):
             # Tampering with body.md breaks manifest verification.
             (out / "body.md").write_text("tampered\n", encoding="utf-8")
             self.assertTrue(stage5_stamp.verify_packet_manifest(out))
+            # Path traversal and incomplete packets fail verification.
+            bad_pkt = Path(td) / "bad_pkt"
+            bad_pkt.mkdir()
+            secret = Path(td) / "outside.txt"
+            secret.write_text("s", encoding="utf-8")
+            sec_sha = hashlib.sha256(b"s").hexdigest()
+            (bad_pkt / "SHA256SUMS").write_text(f"{sec_sha}  ../outside.txt\n", encoding="utf-8")
+            errs = stage5_stamp.verify_packet_manifest(bad_pkt)
+            self.assertTrue(any("Unsafe path" in e for e in errs), errs)
+            self.assertTrue(any("Mandatory packet file" in e for e in errs), errs)
 
     def test_pack_fails_on_non_404_required_checks_error_and_collision(self):
         err403 = subprocess.CalledProcessError(1, ["gh"], stderr=b"gh: HTTP 403 Forbidden")
@@ -567,9 +617,71 @@ class PackAndPublishTests(unittest.TestCase):
                 exclusive_owner=True,
                 gh_runner=gh,
             )
-        # Withdrawal PATCH reverted FINAL_READY back to WITHHELD.
+        # Withdrawal PATCH reverted FINAL_READY back to WITHHELD and was verified.
         self.assertEqual(len(gh.patches), 2)
         self.assertIn("Final status: WITHHELD", gh.body)
+
+    def test_publish_reports_uncertain_readiness_on_fetch_or_withdrawal_failure(self):
+        receipt = _valid_receipt()
+        body = _base_body(stamp=receipt)
+        claim = stage5_stamp.compute_claim_sha256(body)[0]
+
+        # Post-PATCH readback failure reports UNCERTAIN PUBLIC READINESS.
+        gh_err = _FakeGh(body)
+        def runner_timeout(args, *, input_bytes=None, timeout=60):
+            if len(gh_err.patches) >= 1 and args[:3] != ["api", "-X", "PATCH"]:
+                raise TimeoutError("boom")
+            return gh_err(args, input_bytes=input_bytes, timeout=timeout)
+        with self.assertRaisesRegex(RuntimeError, "UNCERTAIN PUBLIC READINESS"):
+            stage5_stamp.publish_stamp(
+                repo="org/repo",
+                pr_number=42,
+                head=HEAD,
+                base=BASE,
+                claim_sha=claim,
+                receipt_text=receipt,
+                mode="final-ready",
+                exclusive_owner=True,
+                gh_runner=runner_timeout,
+            )
+
+        # Base change after promotion leaves withdrawal skipped and explicitly reported.
+        gh_base = _FakeGh(body)
+        gh_base.on_after_patch = lambda g: setattr(g, "base", OTHER_HEAD)
+        with self.assertRaisesRegex(RuntimeError, "UNCERTAIN PUBLIC READINESS"):
+            stage5_stamp.publish_stamp(
+                repo="org/repo",
+                pr_number=42,
+                head=HEAD,
+                base=BASE,
+                claim_sha=claim,
+                receipt_text=receipt,
+                mode="final-ready",
+                exclusive_owner=True,
+                gh_runner=gh_base,
+            )
+
+        # Unverified withdrawal PATCH (fails to revert FINAL_READY) reports UNCERTAIN.
+        gh_stuck = _FakeGh(body)
+        def stuck_withdrawal(g):
+            if len(g.patches) == 1:
+                g.body = g.body + "\nnoise"
+            else:
+                # Simulate silent non-revert on withdrawal PATCH.
+                g.body = g.body.replace("WITHHELD", "FINAL_READY", 1)
+        gh_stuck.on_after_patch = stuck_withdrawal
+        with self.assertRaisesRegex(RuntimeError, "UNCERTAIN PUBLIC READINESS"):
+            stage5_stamp.publish_stamp(
+                repo="org/repo",
+                pr_number=42,
+                head=HEAD,
+                base=BASE,
+                claim_sha=claim,
+                receipt_text=receipt,
+                mode="final-ready",
+                exclusive_owner=True,
+                gh_runner=gh_stuck,
+            )
 
 
 if __name__ == "__main__":

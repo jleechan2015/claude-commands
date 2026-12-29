@@ -91,7 +91,7 @@ one tree, run the repository's test command for each, and push one commit.
 ## Anti-patterns (will be flagged by the harness)
 
 - ❌ "Push one fix, wait, push another fix" — this is the failure mode
-- ❌ Pushing every review round to GitHub CI or resetting CI for P1/P2 findings — batch P0 fixes locally and log P1/P2 in Beads
+- ❌ Pushing every review round to GitHub CI or resetting CI for P1/P2 findings — batch P0 fixes locally and log P1/P2 in Beads (`br`) or the repository's issue tracker
 - ❌ `git add -A` to bundle fixes — staging must be selective per file
 - ❌ Reading only the first failure in `gh pr checks` — always read the full list
 - ❌ "CI pending, I'll wait and see" — CI pending is parallel-fix time, not idle time
