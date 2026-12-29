@@ -1,6 +1,6 @@
 ---
 name: pr-driver-protocol
-description: "Use after every `git push` on a PR — enumerates ALL current gate failures, fixes ALL in one local pass, and pushes once. The fix-all-before-push invariant."
+description: "Use before pushing PR changes and after every `git push` on a PR — batches local reviews and gate fixes into one pass before pushing. The fix-all-before-push invariant."
 ---
 
 # PR driver protocol — fix-all before push
@@ -68,6 +68,18 @@ Do not push over an active, still-valid in-flight test or preview run; wait for 
 
 - The previous run's tail (often the next failure is in the same area)
 - Optional CodeRabbit or Bugbot feedback, when available, may inform diagnosis; it is advisory only and never a gate or a wait
+
+## Pre-push review batching (before CI)
+
+Run applicable cold reviews **before** pushing to CI so every review round does not re-trigger a full CI run:
+
+1. **Commit locally and pin the base and head SHAs** (include all intended code and tests).
+2. **Run one batched review pass** against that pinned diff in parallel, following the selected [pr-lifecycle](../pr-lifecycle/SKILL.md) route (`review-routing.md`):
+   - `/cs` and `/ponytail` where applicable (a `/cs` verdict with an explicit Ponytail lane satisfies both).
+   - Required independent reviews (when the route requires two, prefer distinct model families). For an unpushed commit, use local seats, or cloud seats that can receive the complete pinned packet; use other cloud seats once the commit is reachable.
+3. **Fix findings locally in one pass** — address every P0 and reproducible edge case (and any P1/P2 you choose to fix now or that the task requires) without pushing between findings. Note that only P0 blocks final approval under `final-approval.md`.
+4. **Re-verify affected local tests** and re-run only the reviews whose claims the fix affects, within the review-round budget.
+5. **Push once** when local reviews and checks pass. Record the reviewed SHA, pushed SHA, any intervening delta, and sanitized review receipts on the PR.
 
 ## Worked example
 
