@@ -596,6 +596,7 @@ class PackAndPublishTests(unittest.TestCase):
                 lock_path=lock,
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
+                expected_check_ids=[101],
                 gh_runner=fake_gh,
             )
         self.assertIn("Final status: FINAL_READY", fake_gh.body)
@@ -678,6 +679,7 @@ class PackAndPublishTests(unittest.TestCase):
                 exclusive_owner=True,
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
+                expected_check_ids=[101],
                 gh_runner=gh,
             )
         # Withdrawal PATCH reverted FINAL_READY back to WITHHELD and was verified.
@@ -708,6 +710,7 @@ class PackAndPublishTests(unittest.TestCase):
                 exclusive_owner=True,
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
+                expected_check_ids=[101],
                 gh_runner=runner_timeout,
             )
 
@@ -726,6 +729,7 @@ class PackAndPublishTests(unittest.TestCase):
                 exclusive_owner=True,
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
+                expected_check_ids=[101],
                 gh_runner=gh_base,
             )
 
@@ -750,6 +754,7 @@ class PackAndPublishTests(unittest.TestCase):
                 exclusive_owner=True,
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
+                expected_check_ids=[101],
                 gh_runner=gh_stuck,
             )
 
@@ -771,6 +776,7 @@ class PackAndPublishTests(unittest.TestCase):
                 exclusive_owner=True,
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
+                expected_check_ids=[101],
                 gh_runner=gh_lost,
             )
         self.assertEqual(len(gh_lost.patches), 2)
@@ -833,6 +839,7 @@ class PackAndPublishTests(unittest.TestCase):
                 exclusive_owner=True,
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
+                expected_check_ids=[101],
                 gh_runner=post_dirty,
             )
         self.assertEqual(len(gh_post.patches), 2)
@@ -896,7 +903,7 @@ class PackAndPublishTests(unittest.TestCase):
             _run(empty_runner)
         self.assertEqual(gh_empty.patches, [])
 
-        # 4. Same-name/same-app replacement check-run ID rejected when pinned ID differs.
+        # 4. Replacement check-run ID rejected both when pinned ID differs and when unpinned.
         gh_rep = _FakeGh(body)
         def rep_runner(args, *, input_bytes=None, timeout=60):
             if "check-runs" in args[-1]:
@@ -906,7 +913,20 @@ class PackAndPublishTests(unittest.TestCase):
             return gh_rep(args, input_bytes=input_bytes, timeout=timeout)
         with self.assertRaisesRegex(RuntimeError, "pinned check-run"):
             _run(rep_runner, expected_check_ids=[101])
+        with self.assertRaisesRegex(RuntimeError, "pinned check-run"):
+            _run(rep_runner, expected_check_ids=None)
         self.assertEqual(gh_rep.patches, [])
+
+        # Replayed duplicate page with identical check-run ID fails closed.
+        gh_dup = _FakeGh(body)
+        def dup_page_runner(args, *, input_bytes=None, timeout=60):
+            if "check-runs" in args[-1]:
+                page = {"total_count": 2, "check_runs": [{"id": 101, "name": "tests", "status": "completed", "conclusion": "success", "app": {"id": 17}}]}
+                return json.dumps([page, page]).encode("utf-8")
+            return gh_dup(args, input_bytes=input_bytes, timeout=timeout)
+        with self.assertRaisesRegex(RuntimeError, "duplicate or missing check-run IDs"):
+            _run(dup_page_runner, expected_check_ids=[101])
+        self.assertEqual(gh_dup.patches, [])
 
         # 5. Dirty state appearing solely on the freshest pre-PATCH fetch produces zero PATCHes.
         gh_prepatch = _FakeGh(body)
@@ -922,7 +942,7 @@ class PackAndPublishTests(unittest.TestCase):
                     return json.dumps(d).encode("utf-8")
             return out
         with self.assertRaisesRegex(RuntimeError, "pre-patch"):
-            _run(dirty_on_second)
+            _run(dirty_on_second, expected_check_ids=[101])
         self.assertEqual(gh_prepatch.patches, [])
 
         # 6. Advisory check failure does not block when required check succeeded and ID matches.
@@ -990,6 +1010,7 @@ class PackAndPublishTests(unittest.TestCase):
             ([{"state": "success", "statuses": [{"context": "a", "state": "success"}] * 100, "total_count": 101}, {"state": "success", "statuses": [{"context": "b", "state": "success"}], "total_count": 102}], "Inconsistent 'total_count'"),
             ([{"state": "success", "statuses": None, "total_count": 0}], "Malformed paginated page"),
             ([{"state": "failure", "statuses": [{"context": "tests", "state": "failure"}, {"context": "tests", "state": "success"}], "total_count": 2}], "not all success"),
+            ([{"state": "success", "statuses": [{"context": "   ", "state": "success"}], "total_count": 1}], "non-empty string 'context'"),
         ):
             gh_bad = _FakeGh(body, classic_contexts=["tests"])
             def bad_st(args, *, input_bytes=None, timeout=60, _p=payload, _g=gh_bad):
@@ -1056,6 +1077,7 @@ class PackAndPublishTests(unittest.TestCase):
                     exclusive_owner=True,
                     expected_receipt_sha256=rec_sha,
                     expected_reviewer="reviewer-seat",
+                    expected_check_ids=[101],
                     gh_runner=gh,
                 )
             self.assertEqual(gh.patches, [])

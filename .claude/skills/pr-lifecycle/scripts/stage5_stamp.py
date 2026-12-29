@@ -683,7 +683,7 @@ def pack_packet(
     )
     tsv_lines: list[str] = []
     check_summary: dict[str, int] = {}
-    for run in _parse_strict_pages(checks_raw, list_key="check_runs"):
+    for run in _parse_strict_pages(checks_raw, list_key="check_runs", require_total_count=True):
         status = str(run.get("status") or "")
         conclusion = str(run.get("conclusion") or "")
         app_id = (run.get("app") or {}).get("id") if isinstance(run.get("app"), dict) else ""
@@ -1035,6 +1035,13 @@ def publish_stamp(
             ["api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/check-runs?per_page=100"]
         )
         runs = _parse_strict_pages(checks_raw, list_key="check_runs", require_total_count=True)
+        run_ids = [
+            r.get("id")
+            for r in runs
+            if not isinstance(r.get("id"), bool) and isinstance(r.get("id"), int)
+        ]
+        if len(run_ids) != len(runs) or len(set(run_ids)) != len(runs):
+            raise RuntimeError(f"{label}: duplicate or missing check-run IDs in paginated response")
 
         raw_check_ids = list(expected_check_ids or [])
         if any(isinstance(i, bool) or not isinstance(i, int) or i <= 0 for i in raw_check_ids):
@@ -1093,7 +1100,7 @@ def publish_stamp(
                         f"{label}: required check-run '{ctx}' (app_id={required_app_id}) "
                         f"not completed success: {states}"
                     )
-                if pinned_ids and not any(_is_pinned(r) for r in matching):
+                if not pinned_ids or not any(_is_pinned(r) for r in matching):
                     raise RuntimeError(
                         f"{label}: required check-run '{ctx}' does not match any pinned check-run id"
                     )
