@@ -368,7 +368,7 @@ class _FakeGh:
                     },
                 ]
             ).encode("utf-8")
-        if endpoint.endswith("/status"):
+        if "/status" in endpoint:
             return json.dumps({"state": "success", "statuses": []}).encode("utf-8")
         if "required_status_checks" in endpoint:
             assert "release%2F1.0" in endpoint
@@ -959,6 +959,25 @@ class PackAndPublishTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Malformed paginated entry"):
             _run(bad_rule_runner, expected_check_ids=[101])
         self.assertEqual(gh_bad_rule.patches, [])
+
+        # 8. Legacy status cannot bypass pinned IDs, and failed required legacy status blocks promotion.
+        gh_leg1 = _FakeGh(body, classic_contexts=["legacy"])
+        def leg_bypass(args, *, input_bytes=None, timeout=60):
+            if "/status" in args[-1]:
+                return json.dumps({"state": "success", "statuses": [{"context": "legacy", "state": "success"}]}).encode("utf-8")
+            return gh_leg1(args, input_bytes=input_bytes, timeout=timeout)
+        with self.assertRaisesRegex(RuntimeError, "missing required check-run 'legacy'"):
+            _run(leg_bypass, expected_check_ids=[102])
+        self.assertEqual(gh_leg1.patches, [])
+
+        gh_leg2 = _FakeGh(body, classic_contexts=["tests"])
+        def leg_fail(args, *, input_bytes=None, timeout=60):
+            if "/status" in args[-1]:
+                return json.dumps({"state": "failure", "statuses": [{"context": "tests", "state": "failure"}]}).encode("utf-8")
+            return gh_leg2(args, input_bytes=input_bytes, timeout=timeout)
+        with self.assertRaisesRegex(RuntimeError, "required legacy status 'tests' is 'failure'"):
+            _run(leg_fail, expected_check_ids=[101])
+        self.assertEqual(gh_leg2.patches, [])
 
     def test_publish_rejects_mismatched_closing_gist_bindings(self):
         receipt = _valid_receipt()

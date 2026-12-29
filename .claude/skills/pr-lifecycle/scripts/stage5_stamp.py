@@ -379,26 +379,6 @@ def validate_receipt(
     return errors
 
 
-def _flatten_pages(raw_json: bytes, list_key: str | None = None) -> list[dict]:
-    data = json.loads(raw_json.decode("utf-8"))
-    if isinstance(data, dict):
-        items = data.get(list_key, []) if list_key else [data]
-        return list(items) if isinstance(items, list) else []
-    if not isinstance(data, list):
-        return []
-    out: list[dict] = []
-    for entry in data:
-        if isinstance(entry, dict) and list_key:
-            page_items = entry.get(list_key, [])
-            if isinstance(page_items, list):
-                out.extend(page_items)
-        elif isinstance(entry, list):
-            out.extend(item for item in entry if isinstance(item, dict))
-        elif isinstance(entry, dict):
-            out.append(entry)
-    return out
-
-
 def _parse_strict_pages(raw_json: bytes, list_key: str | None = None) -> list[dict]:
     """Decode `--paginate --slurp` JSON strictly, rejecting malformed pages/entries."""
     pages = json.loads(raw_json.decode("utf-8"))
@@ -741,7 +721,7 @@ def pack_packet(
             "body_sha256": _sha256_text(c.get("body") or ""),
             "body": c.get("body") or "",
         }
-        for c in _flatten_pages(comments_raw)
+        for c in _parse_strict_pages(comments_raw)
     ]
     (out_dir / "comments.json").write_bytes(
         (json.dumps(comments_snapshot, indent=2) + "\n").encode("utf-8")
@@ -761,7 +741,7 @@ def pack_packet(
             "body_sha256": _sha256_text(r.get("body") or ""),
             "body": r.get("body") or "",
         }
-        for r in _flatten_pages(reviews_raw)
+        for r in _parse_strict_pages(reviews_raw)
     ]
     (out_dir / "reviews.json").write_bytes(
         (json.dumps(reviews_snapshot, indent=2) + "\n").encode("utf-8")
@@ -1039,15 +1019,20 @@ def publish_stamp(
         if any(isinstance(i, bool) or not isinstance(i, int) or i <= 0 for i in pinned_ids):
             raise ValueError("expected_check_ids must contain positive integers")
 
-        # Validate legacy commit statuses when present.
+        # Validate legacy commit statuses when present (paginated for >30 contexts).
         status_by_ctx: dict[str, str] = {}
         try:
-            st_raw = gh_runner(["api", f"repos/{repo}/commits/{head}/status"])
+            st_raw = gh_runner(["api", f"repos/{repo}/commits/{head}/status?per_page=100"])
             st_data = json.loads(st_raw.decode("utf-8"))
-            if isinstance(st_data, dict) and isinstance(st_data.get("statuses"), list):
-                for entry in st_data["statuses"]:
-                    if isinstance(entry, dict) and isinstance(entry.get("context"), str):
-                        status_by_ctx[entry["context"]] = str(entry.get("state") or "")
+            if not isinstance(st_data, dict):
+                raise ValueError(f"Expected object from commit status API, got {type(st_data).__name__}")
+            st_list = st_data.get("statuses")
+            if st_list is not None and not isinstance(st_list, list):
+                raise ValueError("Expected 'statuses' to be a list")
+            for entry in st_list or []:
+                if not isinstance(entry, dict) or not isinstance(entry.get("context"), str):
+                    raise ValueError("Expected commit status entry with string 'context'")
+                status_by_ctx[entry["context"]] = str(entry.get("state") or "")
         except Exception as exc:
             if not _is_not_found_error(exc):
                 raise RuntimeError(f"{label}: failed to query commit statuses: {exc}") from exc
@@ -1059,13 +1044,22 @@ def publish_stamp(
             aid = app.get("id") if isinstance(app, dict) else None
             return not isinstance(aid, bool) and isinstance(aid, int) and aid == required_app_id
 
+        def _is_pinned(run: dict) -> bool:
+            rid = run.get("id")
+            return not isinstance(rid, bool) and isinstance(rid, int) and rid in pinned_ids
+
         if req_checks:
             for ctx, required_app_id in req_checks:
+                # For unbound required contexts, any non-success legacy status blocks promotion.
+                if required_app_id is None and ctx in status_by_ctx and status_by_ctx[ctx] != "success":
+                    raise RuntimeError(
+                        f"{label}: required legacy status '{ctx}' is '{status_by_ctx[ctx]}'"
+                    )
                 matching = [
                     r for r in runs if r.get("name") == ctx and _app_matches(r, required_app_id)
                 ]
                 if not matching:
-                    if required_app_id is None and status_by_ctx.get(ctx) == "success":
+                    if required_app_id is None and not pinned_ids and status_by_ctx.get(ctx) == "success":
                         continue
                     raise RuntimeError(
                         f"{label}: missing required check-run '{ctx}' (app_id={required_app_id})"
@@ -1079,7 +1073,7 @@ def publish_stamp(
                         f"{label}: required check-run '{ctx}' (app_id={required_app_id}) "
                         f"not completed success: {states}"
                     )
-                if pinned_ids and not any(r.get("id") in pinned_ids for r in matching):
+                if pinned_ids and not any(_is_pinned(r) for r in matching):
                     raise RuntimeError(
                         f"{label}: required check-run '{ctx}' does not match any pinned check-run id"
                     )
@@ -1089,19 +1083,22 @@ def publish_stamp(
             )
 
         if pinned_ids:
-            by_id = {
-                r.get("id"): r
-                for r in runs
-                if not isinstance(r.get("id"), bool) and isinstance(r.get("id"), int)
-            }
+            by_id: dict[int, list[dict]] = {}
+            for r in runs:
+                rid = r.get("id")
+                if not isinstance(rid, bool) and isinstance(rid, int):
+                    by_id.setdefault(rid, []).append(r)
             for cid in sorted(pinned_ids):
-                run = by_id.get(cid)
-                if run is None:
+                group = by_id.get(cid)
+                if not group:
                     raise RuntimeError(f"{label}: pinned check-run id {cid} not found")
-                if run.get("status") != "completed" or run.get("conclusion") != "success":
+                if not all(
+                    r.get("status") == "completed" and r.get("conclusion") == "success"
+                    for r in group
+                ):
+                    states = [(r.get("status"), r.get("conclusion")) for r in group]
                     raise RuntimeError(
-                        f"{label}: pinned check-run id {cid} not completed success: "
-                        f"({run.get('status')}, {run.get('conclusion')})"
+                        f"{label}: pinned check-run id {cid} not completed success: {states}"
                     )
 
     actual_receipt_sha256 = _sha256_text(receipt_text)
