@@ -28,7 +28,7 @@ A standalone, callable protocol for any agent (worker, babysit, human) that is d
 
 Do not stop at the first failure. Use `/green <PR>` or read the `failure-class` log and build a complete list. For each failure, capture:
 
-- **Gate name** (Green Gate, Evidence (draft phase, not /green), inline threads; CodeRabbit and Bugbot are optional advisory reviewers: never a gate or a wait, so not enumerated or verified here)
+- **Gate name** (Green Gate, source/closing review findings, Evidence and visual/presentation findings (draft phase, not /green), inline threads; CodeRabbit and Bugbot are optional advisory reviewers: never a gate or a wait, so not enumerated or verified here)
 - **File and line** (e.g., `packages/cli/src/doctor.ts:142`)
 - **Failure text** (the actual error message, not a paraphrase)
 - **Root cause hypothesis** (what is wrong, not just what is failing)
@@ -64,7 +64,7 @@ If verification fails, **do not push**. Go back to step 3 with the new failures 
 
 ### Step 5: PUSH
 
-One commit, one push, then immediately back to step 1 (the loop continues). While CI is running, **pre-diagnose the next likely failure** by reading:
+Do not push over an active, still-valid in-flight test or preview run; wait for or inspect that run unless it is already invalid (for example, already failing or superseded by a required blocker fix), and record why before cancelling or re-pushing. One commit, one push, then immediately back to step 1 (the loop continues). While CI is running, **pre-diagnose the next likely failure** by reading:
 
 - The previous run's tail (often the next failure is in the same area)
 - Optional CodeRabbit or Bugbot feedback, when available, may inform diagnosis; it is advisory only and never a gate or a wait

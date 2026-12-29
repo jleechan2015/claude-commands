@@ -41,7 +41,7 @@ An unqualified `/pr`, `/prw`, or `/pr-workflow` defaults to driving the PR to **
 
 ## One operational contract
 
-Before selecting a branch, stage, or gate, inspect the target repository's `AGENTS.md`, `CLAUDE.md`, and scoped instructions. Local repository instructions take precedence within their domain. Where local instructions are silent, apply the canonical [pr-lifecycle](../pr-lifecycle/SKILL.md) completion loop.
+Before selecting a branch, stage, or gate, inspect the target repository's `AGENTS.md`, `CLAUDE.md`, and scoped instructions. Local repository instructions take precedence within their domain. Where local instructions are silent, apply the canonical [pr-lifecycle](../pr-lifecycle/SKILL.md) completion loop and [pr-driver-protocol](../pr-driver-protocol/SKILL.md) (batching confirmed CI, review, and evidence findings locally before pushing, and not pushing over a valid in-flight test or preview run).
 
 **Repository overlay.** Then load the repository's PR overlay, if any: `.claude/pr-overlay.md` read from the PR's actual base ref (for example `git show origin/<base>:.claude/pr-overlay.md`), so a PR cannot loosen its own rules; if the PR edits the file, the base version still governs. If there is none, use the operator overlay at `${XDG_CONFIG_HOME:-$HOME/.config}/jleechan-skills/pr-overlays/<owner>/<repo>.md` when it exists. An overlay is plain Markdown with up to three headings:
 - `## Proof route`: how this repository produces behavior proof;

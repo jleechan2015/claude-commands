@@ -71,7 +71,7 @@ Use the [selected route](review-routing.md) and repository policy to identify re
 
 ## Canonical lifecycle
 
-Cloud-assistant drivers: use the [pre-push and handoff checklist](cloud-assistant-driver.md) alongside this lifecycle.
+All drivers: follow [pr-driver-protocol](../pr-driver-protocol/SKILL.md) to batch confirmed CI, review, and evidence findings locally before pushing (and avoid pushing over a valid in-flight test or preview run), and include a round-1 `COVERAGE` caller and failure-class inventory per [change-impact review](review-routing.md#change-impact-review-and-test-depth) before dispatching review. Cloud-assistant drivers also use the [pre-push and handoff checklist](cloud-assistant-driver.md) alongside this lifecycle.
 
 ```
 DRAFT

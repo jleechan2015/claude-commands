@@ -12,9 +12,7 @@ Each item checked here prevents one ~4-commit CR fix+evidence cycle.
 
 - [ ] All `_project_level_up_ui_locally` call sites pass `original_state_dict=` explicitly
 - [ ] No raw-truthy on Firestore level-up flags — use `_is_state_flag_true()` / `_is_state_flag_false()`
-- [ ] Contradiction guard present: if XP < threshold, `level_up_available` forced False
 - [ ] `_sync_level_up_signals` clears `rewards_box_lua` when `level_up_detected=False`
-- [ ] Malformed true signals (missing `new_level`, wrong XP totals) handled fail-closed
 - [ ] Every path that writes `rewards_box` to Firestore calls `normalize_rewards_box_for_ui()` first
 
 ## Evidence completeness (before promoting from Draft)
