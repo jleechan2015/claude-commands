@@ -367,11 +367,15 @@ def validate_receipt(
         if not reviewer:
             errors.append("Expected reviewer attribution must be non-empty")
         else:
-            pattern = re.compile(
-                rf"(?<![A-Za-z0-9._-]){re.escape(reviewer)}(?![A-Za-z0-9._-])"
-            )
-            if not pattern.search(receipt_text):
-                errors.append("Receipt missing expected reviewer attribution")
+            attr_lines = [
+                m.group(1)
+                for raw in receipt_text.split("\n")
+                if (m := re.match(r"^(?:Reviewer|Attribution):\s*(.+?)\s*$", raw.rstrip("\r")))
+            ]
+            if len(attr_lines) != 1 or attr_lines[0] != reviewer:
+                errors.append(
+                    "Receipt must contain exactly one matching Reviewer/Attribution line"
+                )
     return errors
 
 
@@ -413,10 +417,19 @@ def _fetch_required_contexts(repo: str, base_branch: str, gh_runner: GhRunner) -
         data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, dict):
             raise ValueError(f"Expected object from branch protection API, got {type(data).__name__}")
-        contexts.update(str(c) for c in data.get("contexts") or [] if c)
-        for chk in data.get("checks") or []:
-            if isinstance(chk, dict) and chk.get("context"):
-                contexts.add(str(chk["context"]))
+        raw_contexts = data.get("contexts")
+        if raw_contexts is not None and (
+            not isinstance(raw_contexts, list)
+            or not all(isinstance(c, str) for c in raw_contexts)
+        ):
+            raise ValueError("Expected branch protection 'contexts' to be a list of strings")
+        contexts.update(c for c in raw_contexts or [] if c)
+        raw_checks = data.get("checks")
+        if raw_checks is not None and not isinstance(raw_checks, list):
+            raise ValueError("Expected branch protection 'checks' to be a list")
+        for chk in raw_checks or []:
+            if isinstance(chk, dict) and isinstance(chk.get("context"), str) and chk["context"]:
+                contexts.add(chk["context"])
         status["classic_protection"] = "verified"
     except Exception as exc:
         if _is_not_found_error(exc):
@@ -469,6 +482,8 @@ def verify_packet_manifest(packet_dir: Path) -> list[str]:
     errors: list[str] = []
     root = packet_dir.resolve()
     sums_path = packet_dir / "SHA256SUMS"
+    if sums_path.is_symlink():
+        return ["Packet SHA256SUMS manifest must not be a symlink"]
     if not sums_path.is_file():
         return ["Packet missing SHA256SUMS manifest"]
     recorded: dict[str, str] = {}
@@ -493,11 +508,16 @@ def verify_packet_manifest(packet_dir: Path) -> list[str]:
         if required not in recorded:
             errors.append(f"Mandatory packet file missing from SHA256SUMS: {required}")
 
-    actual_files = {
-        p.relative_to(packet_dir).as_posix()
-        for p in packet_dir.rglob("*")
-        if p.is_file() and not p.is_symlink() and p.relative_to(packet_dir).as_posix() != "SHA256SUMS"
-    }
+    actual_files: set[str] = set()
+    for p in packet_dir.rglob("*"):
+        rel = p.relative_to(packet_dir).as_posix()
+        if rel == "SHA256SUMS":
+            continue
+        if p.is_symlink():
+            errors.append(f"Symlink not allowed in sealed packet: {rel}")
+            continue
+        if p.is_file():
+            actual_files.add(rel)
     for extra in sorted(actual_files - recorded.keys()):
         errors.append(f"Unmanifested file in packet: {extra}")
     for rel, digest in sorted(recorded.items()):
@@ -525,10 +545,13 @@ def verify_packet_manifest(packet_dir: Path) -> list[str]:
         if not isinstance(meta, dict):
             errors.append("Packet pr.json must be a JSON object")
             return errors
+        meta_head = meta.get("head")
+        if not isinstance(meta_head, str) or not SHA40_RE.match(meta_head):
+            errors.append("Packet pr.json missing valid 40-char head SHA")
         if body_path.is_file():
             try:
                 body_claim, _, _ = compute_claim_sha256(
-                    _read_utf8_exact(body_path), expected_head=meta.get("head")
+                    _read_utf8_exact(body_path), expected_head=meta_head if isinstance(meta_head, str) else None
                 )
                 if body_claim != meta.get("claim_sha256"):
                     errors.append("Packet body.md claim_sha256 does not match pr.json")
@@ -945,6 +968,7 @@ def publish_stamp(
     def _fetch_pr() -> dict:
         return json.loads(gh_runner(["api", f"repos/{repo}/pulls/{pr_number}"]).decode("utf-8"))
 
+    actual_receipt_sha256 = _sha256_text(receipt_text)
     def _assert_tuple(pr_obj: dict, label: str) -> tuple[str, dict[str, int], dict[str, dict]]:
         if pr_obj.get("state") != "open":
             raise RuntimeError(f"{label}: PR #{pr_number} is not open (state={pr_obj.get('state')})")
@@ -952,7 +976,12 @@ def publish_stamp(
             raise RuntimeError(f"{label}: head mismatch live={pr_obj['head']['sha']} expected={head}")
         if pr_obj["base"]["sha"] != base:
             raise RuntimeError(f"{label}: base mismatch live={pr_obj['base']['sha']} expected={base}")
-        c_sha, counts, blocks = compute_claim_sha256(pr_obj.get("body") or "")
+        c_sha, counts, blocks = compute_claim_sha256(
+            pr_obj.get("body") or "",
+            expected_head=head,
+            expected_receipt_sha256=actual_receipt_sha256,
+            expected_reviewer=expected_reviewer,
+        )
         if c_sha != claim_sha:
             raise RuntimeError(f"{label}: claim_sha256 mismatch live={c_sha} expected={claim_sha}")
         if counts["pr-final-stage"] != 1:
@@ -1017,7 +1046,12 @@ def publish_stamp(
             raise RuntimeError(
                 f"Updated PR body length {len(new_body)} exceeds GitHub limit {MAX_PR_BODY_LEN}"
             )
-        new_claim, _, _ = compute_claim_sha256(new_body)
+        new_claim, _, _ = compute_claim_sha256(
+            new_body,
+            expected_head=head,
+            expected_receipt_sha256=actual_receipt_sha256,
+            expected_reviewer=expected_reviewer,
+        )
         if new_claim != claim_sha:
             raise RuntimeError(f"Updated claim_sha256 drifted: {new_claim} != {claim_sha}")
 
@@ -1031,9 +1065,9 @@ def publish_stamp(
         ):
             raise RuntimeError("PR moved before PATCH; aborting without write")
 
-        _patch_body(new_body)
         after: dict | None = None
         try:
+            _patch_body(new_body)
             if sleep_seconds > 0:
                 time.sleep(sleep_seconds)
             after = _fetch_pr()
@@ -1047,7 +1081,12 @@ def publish_stamp(
                 try:
                     rec_pr = _fetch_pr()
                     r_body = rec_pr.get("body") or ""
-                    _, r_counts, r_blocks = parse_markers(r_body, expected_head=head)
+                    _, r_counts, r_blocks = parse_markers(
+                        r_body,
+                        expected_head=head,
+                        expected_receipt_sha256=actual_receipt_sha256,
+                        expected_reviewer=expected_reviewer,
+                    )
                     owns_attempt = (
                         rec_pr.get("state") == "open"
                         and rec_pr["head"]["sha"] == head
@@ -1068,9 +1107,15 @@ def publish_stamp(
                     _patch_body(withdrawn)
                     w_after = _fetch_pr()
                     w_body = w_after.get("body") or ""
-                    _, w_counts, w_blocks = parse_markers(w_body, expected_head=head)
+                    _, w_counts, w_blocks = parse_markers(
+                        w_body,
+                        expected_head=head,
+                        expected_receipt_sha256=actual_receipt_sha256,
+                        expected_reviewer=expected_reviewer,
+                    )
                     if (
-                        w_after.get("state") != "open"
+                        not w_after.get("updated_at")
+                        or w_after.get("state") != "open"
                         or w_after["head"]["sha"] != head
                         or w_after["base"]["sha"] != base
                         or w_body != withdrawn
@@ -1181,16 +1226,30 @@ def main(argv: list[str] | None = None) -> int:
         packet_dir: Path | None = None
         if args.packet:
             packet_dir = args.packet
-            body_text = _read_utf8_exact(packet_dir / "body.md")
             try:
-                pr_meta = json.loads(_read_utf8_exact(packet_dir / "pr.json"))
+                body_text = _read_utf8_exact(packet_dir / "body.md")
+            except OSError:
+                body_text = ""
+            try:
+                raw_meta = json.loads(_read_utf8_exact(packet_dir / "pr.json"))
+                pr_meta = raw_meta if isinstance(raw_meta, dict) else {}
             except (OSError, json.JSONDecodeError):
                 pr_meta = {}
-            packet_head = pr_meta.get("head") or ""
+            packet_head = pr_meta.get("head") if isinstance(pr_meta.get("head"), str) else ""
             if args.head and packet_head and args.head != packet_head:
-                print(
-                    f"FAIL packet_manifest\n  - --head {args.head} != packet pr.json head {packet_head}"
-                )
+                err_res = {
+                    "passed": False,
+                    "head": args.head,
+                    "checks": {
+                        "packet_manifest": [
+                            f"--head {args.head} != packet pr.json head {packet_head}"
+                        ]
+                    },
+                }
+                if args.json:
+                    print(json.dumps(err_res, indent=2))
+                else:
+                    print(f"FAIL packet_manifest\n  - {err_res['checks']['packet_manifest'][0]}")
                 return 1
             head = args.head or packet_head
             comments_path = args.comments or (packet_dir / "comments.json")

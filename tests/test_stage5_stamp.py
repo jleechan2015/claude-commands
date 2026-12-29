@@ -228,6 +228,13 @@ class PreflightTests(unittest.TestCase):
         )
         self.assertTrue(
             stage5_stamp.validate_receipt(
+                f"Reviewer: other\nSource: reviewer-seat\nFINAL APPROVAL at {HEAD}",
+                HEAD,
+                expected_reviewer="reviewer-seat",
+            )
+        )
+        self.assertTrue(
+            stage5_stamp.validate_receipt(
                 f"FINAL APPROVAL at {HEAD}",
                 HEAD,
                 expected_reviewer="",
@@ -682,6 +689,59 @@ class PackAndPublishTests(unittest.TestCase):
                 exclusive_owner=True,
                 gh_runner=gh_stuck,
             )
+
+        # Lost PATCH response after server applied FINAL_READY triggers withdrawal and verifies WITHHELD.
+        gh_lost = _FakeGh(body)
+        def lost_response(g):
+            if len(g.patches) == 1:
+                raise TimeoutError("PATCH response lost")
+        gh_lost.on_after_patch = lost_response
+        with self.assertRaisesRegex(RuntimeError, "withdrawn back to WITHHELD and verified"):
+            stage5_stamp.publish_stamp(
+                repo="org/repo",
+                pr_number=42,
+                head=HEAD,
+                base=BASE,
+                claim_sha=claim,
+                receipt_text=receipt,
+                mode="final-ready",
+                exclusive_owner=True,
+                gh_runner=gh_lost,
+            )
+        self.assertEqual(len(gh_lost.patches), 2)
+        self.assertIn("Final status: WITHHELD", gh_lost.body)
+
+    def test_publish_rejects_mismatched_closing_gist_bindings(self):
+        receipt = _valid_receipt()
+        rec_sha = hashlib.sha256(receipt.encode("utf-8")).hexdigest()
+        for gist_line in (
+            f"https://gist.github.com/example/abc {'1'*40} {OTHER_HEAD} {rec_sha} {FULL_SHA256_B} reviewer-seat",
+            f"https://gist.github.com/example/abc {'1'*40} {HEAD} {FULL_SHA256} {FULL_SHA256_B} reviewer-seat",
+            f"https://gist.github.com/example/abc {'1'*40} {HEAD} {rec_sha} {FULL_SHA256_B} other-seat",
+        ):
+            body = (
+                _base_body(stamp=receipt)
+                + "<!-- pr-closing-review-gist:begin -->\n"
+                + gist_line
+                + "\n<!-- pr-closing-review-gist:end -->\n"
+            )
+            claim = stage5_stamp.compute_claim_sha256(body)[0]
+            gh = _FakeGh(body)
+            with self.assertRaises(ValueError, msg=gist_line):
+                stage5_stamp.publish_stamp(
+                    repo="org/repo",
+                    pr_number=42,
+                    head=HEAD,
+                    base=BASE,
+                    claim_sha=claim,
+                    receipt_text=receipt,
+                    mode="final-ready",
+                    exclusive_owner=True,
+                    expected_receipt_sha256=rec_sha,
+                    expected_reviewer="reviewer-seat",
+                    gh_runner=gh,
+                )
+            self.assertEqual(gh.patches, [])
 
 
 if __name__ == "__main__":
