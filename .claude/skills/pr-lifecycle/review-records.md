@@ -136,15 +136,10 @@ and uncertain-mutation rules in the
 remain in force.
 
 **Blocking dependency PR ownership:** When progress depends on a blocking dependency PR, the executing agent/driver must retain ownership of the blocking dependency through its required endpoint or verify an accepted handoff to a confirmed executing owner. Merely delivering a handoff message or task note does not relieve ownership or unblock the parent; delivery alone is not enough, and the parent blocker remains preserved until the dependency reaches its verified endpoint or active handoff acceptance is proven.
+
 ## Observational Scratch runtime telemetry (`run.stats.json`)
 
-Observational Scratch runtime telemetry (`run.stats.json`) is an optional derived sidecar for non-enforcing metrics, never a competing authority, schema enforcement, or second ledger. The executing agent/driver produces this telemetry optionally from already-fetched candidate, gate, or job events without making new model/tool calls, and human audit is the consumer for offline review without blocking gates or stage transitions. To capture execution telemetry without cluttering the repository or git history, write a tiny observational runtime snapshot to the host Scratch space (resolved dynamically via `~/.claude/skills/scratch-space/scripts/scratch-dir.sh [subpath]` or `diskm scratch-new`, falling back to `/tmp` only when unconfigured):
-
-- **Producer and consumer roles:** The executing driver is the producer, updating fields optionally from already-fetched event data (no new model calls, scripts, or duplicate ledger); human audit is the consumer for non-blocking offline inspection (no schema enforcement or gating).
-- **Non-enforcement invariant:** Stats are strictly observational. They cannot delay gates, block stage transitions, or become gating criteria.
-- **Integrity invariant:** Unknown values MUST be `null`. Never fabricate cost, idle time, or token estimates.
-- **Safety invariant:** Never include credentials, tokens, secrets, or private personal messages. Never write runtime telemetry into the repository tree or `$HOME`.
-- **Event-driven update:** Update only on actual candidate, gate, or job events using already-fetched data.
+Optional derived sidecar for non-enforcing metrics. It is never a competing authority, schema enforcement, or second ledger. The driver may write it from already-fetched candidate, gate, or job events, with no new model or tool calls. Write it only in host Scratch space (`~/.claude/skills/scratch-space/scripts/scratch-dir.sh [subpath]` or `diskm scratch-new`, falling back to `/tmp` only when unconfigured). Never write it into the repository tree or `$HOME`. Unknown values MUST be `null`; never fabricate cost, idle time, or token estimates. Never include credentials, tokens, secrets, or private personal messages. Stats cannot delay gates, block stage transitions, or become gating criteria.
 
 Structure of `run.stats.json`:
 ```json
@@ -184,29 +179,13 @@ Structure of `run.stats.json`:
 }
 ```
 
-Top-level `timestamps` records the current candidate round while `rounds[]` preserves per-round history across review iterations.
+Top-level `timestamps` records the current candidate round while `rounds[]` preserves per-round history. `authority_ready_at` is when `FINAL_READY` and merge authority are both satisfied, otherwise `null`. An acknowledged message is not actual review start.
 
-### Derived Scratch metrics
+Metric definitions, censoring, waiting categories, and the rule against inferring idleness from quiet periods are owned by [pr-efficiency-audit](../pr-efficiency-audit/SKILL.md). SHA movement alone does not invalidate proof; apply the [SHA-binding rule](review-routing.md#sha-binding-rule-critical--applies-to-every-gate-in-this-chain).
 
-Canonical measurement definitions, time semantics (active wall union vs. agent effort sum, residual != waste), and human interaction episode contracts are owned by [.claude/skills/pr-efficiency-audit/SKILL.md](../pr-efficiency-audit/SKILL.md).
+### Optional transition receipts
 
-Extend existing PR/task and attempt receipts, retaining original clocks, candidate/claim applicability and owner. Derive Scratch metrics from them; no second authoritative ledger or new enforcement gate:
-
-| Metric | Definition |
-|---|---|
-| PR lead time | `merged_at` minus `created_at` |
-| Pre-publication time | PR `created_at` minus task `accepted_at` |
-| Task-to-merge | `merged_at` minus task `accepted_at`; exposes delays hidden by late PR creation |
-| Evidence dispatch delay | `review_requested_at` minus `evidence_ready_at` |
-| Reviewer pickup delay | `actual_review_started_at` minus `review_requested_at` |
-| Review execution time | `review_return_at` minus `actual_review_started_at` |
-| Driver response delay | `next_substantive_action_started_at` minus `review_return_at` |
-| Authorized closeout delay | `merged_at` minus `authority_ready_at` |
-| Eligible unattended interval | Observed interval with an executable authorized action, no executing owner/job and no legitimate hold; otherwise UNKNOWN or an identified waiting category |
-
-### Optional Transition Receipts
-
-At already-observed transitions (e.g. evidence ready, review requested, review started, review returned, next action initiated), execution environments or drivers may optionally record minimal transition receipt objects into local telemetry (`run.stats.json` or scratch event streams) without adding any new required gate, background scorer, heartbeat daemon, or state controller:
+Drivers may optionally record observed transitions in `run.stats.json` or a scratch event stream. This adds no gate, scorer, heartbeat, or controller. Existing PR description ledgers and attempt receipts remain authoritative.
 
 ```json
 {
@@ -222,28 +201,9 @@ At already-observed transitions (e.g. evidence ready, review requested, review s
 }
 ```
 
-Existing PR description ledgers and attempt receipts remain the single authoritative record; optional transition receipts are strictly observational projections used for offline dashboard aggregation.
+During a configured PRW measurement, the owner may append one observed transition per line to `PRW_METRICS_RECEIPTS_DIR/transition-events.jsonl`. Include `event_id`, `event_type`, `occurred_at`, `observed_at`, `pr_id`, `candidate_sha`, and `attempt_number`. `occurred_at` is the event clock; `observed_at` is audit metadata. Record `actual_review_started` only when substantive inspection begins. Record review return, wake firing, and next-action start separately, and record worker acknowledgment separately from worker start. Pair records only when PR, candidate SHA, and attempt number match. Missing endpoints stay `UNKNOWN`. A missing receipt feed never blocks authorized PR work.
 
-### Optional PRW measurement feed
-
-During a configured PRW measurement, the active owner may append one observed transition per JSON line to PRW_METRICS_RECEIPTS_DIR/transition-events.jsonl. This uses the existing receipts directory; it adds no runner, service, hook, or PR gate. For the dashboard pairing, include event_id, event_type, occurred_at, observed_at, pr_id, candidate_sha, and attempt_number. Other optional receipt fields are not required by this metric.
-
-For the optional ownership and pickup pilot, emit the v1 fields and state-specific proof in [PR ownership transition observations](../../../docs/specs/prw-ownership-observations.md). Legacy seven-field records remain valid for existing handoff metrics and do not establish ownership coverage.
-
-- occurred_at is the event clock used for duration; observed_at records when the receipt was captured and is audit metadata only.
-- Record actual_review_started only when substantive inspection is observed to begin. A request, assignment, acknowledgment, or status message is not an actual review start.
-- Record review return, wake firing, and next-action start separately. Result-to-pickup is next_substantive_action_started_at minus review_return_at; wake-to-action is next_substantive_action_started_at minus wake_fired event's occurred_at. If the action has not started by the observation cutoff, report each elapsed clock as open/right-censored. A callback or poll firing neither closes nor resets the result-to-pickup clock. Record worker acknowledgment separately from worker start.
-- The dashboard pairs records only when PR, candidate SHA, and attempt number match exactly. Missing endpoints, malformed receipts, and unmatched records remain UNKNOWN.
-- Receipt recording and reading are optional and non-blocking. A missing/unreadable receipt feed never delays, rejects, or blocks authorized PR work.
-
-### Evidence readiness, censoring, and waiting rules
-
-- **Evidence readiness**: Required proof is complete, readable, and available to the reviewer at its recorded candidate SHA.
-- **Actual review start**: An acknowledged message is not actual review start; `actual_review_started_at` records when the reviewer actually initiates substantive inspection.
-- **Authority readiness**: Explicitly define `authority_ready_at` as the timestamp when all readiness obligations (`FINAL_READY`) and merge authority are simultaneously satisfied (or `null` when either is incomplete), so `Authorized closeout delay` (`merged_at` minus `authority_ready_at`) is directly derivable from the schema.
-- **Interval censoring on invalidation**: If the inspected head/base delta invalidates proof before pickup (for example by changing a covered claim, assertion, or evidence driver), close/censor that interval with the explicit reason rather than counting the whole period as reviewer neglect. SHA movement alone does not invalidate proof; apply the [SHA-binding rule](review-routing.md#sha-binding-rule-critical--applies-to-every-gate-in-this-chain).
-- **Waiting category separation**: Treat active execution, CI/provider waits, explicit user holds, authority waits, and unknown periods separately.
-- **No inferred idleness from quiet periods**: Never infer uninterrupted idleness from missing GitHub writes (e.g. periods without comment or push events).
+For the optional ownership and pickup pilot, emit the v1 fields in [PR ownership transition observations](../../../docs/specs/prw-ownership-observations.md). Legacy seven-field records remain valid for existing handoff metrics and do not establish ownership coverage.
 
 ## Publication and receipt integrity
 
