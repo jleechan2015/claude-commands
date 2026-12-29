@@ -822,6 +822,100 @@ class PackAndPublishTests(unittest.TestCase):
         self.assertEqual(len(gh_post.patches), 2)
         self.assertIn("Final status: WITHHELD", gh_post.body)
 
+    def test_publish_rejects_neutral_wrong_app_absent_ci_and_prepatch_dirty(self):
+        receipt = _valid_receipt()
+        rec_sha = hashlib.sha256(receipt.encode("utf-8")).hexdigest()
+        body = _base_body(stamp=receipt)
+        claim = stage5_stamp.compute_claim_sha256(body)[0]
+
+        def _run(gh_runner, ci_exception=None):
+            return stage5_stamp.publish_stamp(
+                repo="org/repo",
+                pr_number=42,
+                head=HEAD,
+                base=BASE,
+                claim_sha=claim,
+                receipt_text=receipt,
+                mode="final-ready",
+                exclusive_owner=True,
+                expected_receipt_sha256=rec_sha,
+                expected_reviewer="reviewer-seat",
+                ci_exception=ci_exception,
+                gh_runner=gh_runner,
+            )
+
+        # 1. Neutral required check-run produces zero PATCHes.
+        gh_neutral = _FakeGh(body)
+        def neutral_runner(args, *, input_bytes=None, timeout=60):
+            if "check-runs" in args[-1]:
+                return json.dumps(
+                    [{"check_runs": [{"name": "tests", "status": "completed", "conclusion": "neutral"}]}]
+                ).encode("utf-8")
+            return gh_neutral(args, input_bytes=input_bytes, timeout=timeout)
+        with self.assertRaisesRegex(RuntimeError, "not completed success"):
+            _run(neutral_runner)
+        self.assertEqual(gh_neutral.patches, [])
+
+        # 2. Wrong producer app_id produces zero PATCHes.
+        gh_app = _FakeGh(body)
+        def app_runner(args, *, input_bytes=None, timeout=60):
+            if "required_status_checks" in args[-1]:
+                return json.dumps({"checks": [{"context": "tests", "app_id": 17}]}).encode("utf-8")
+            if "check-runs" in args[-1]:
+                return json.dumps(
+                    [{"check_runs": [{"name": "tests", "status": "completed", "conclusion": "success", "app": {"id": 99}}]}]
+                ).encode("utf-8")
+            return gh_app(args, input_bytes=input_bytes, timeout=timeout)
+        with self.assertRaisesRegex(RuntimeError, "missing required check-run"):
+            _run(app_runner)
+        self.assertEqual(gh_app.patches, [])
+
+        # 3. Absent CI with no required checks fails without --ci-exception.
+        gh_empty = _FakeGh(body, classic_contexts=[])
+        def empty_runner(args, *, input_bytes=None, timeout=60):
+            if "check-runs" in args[-1]:
+                return json.dumps([{"check_runs": []}]).encode("utf-8")
+            return gh_empty(args, input_bytes=input_bytes, timeout=timeout)
+        with self.assertRaisesRegex(RuntimeError, "zero check-runs"):
+            _run(empty_runner)
+        self.assertEqual(gh_empty.patches, [])
+
+        # 4. Dirty state appearing solely on the freshest pre-PATCH fetch produces zero PATCHes.
+        gh_prepatch = _FakeGh(body)
+        fetches = {"n": 0}
+        def dirty_on_second(args, *, input_bytes=None, timeout=60):
+            out = gh_prepatch(args, input_bytes=input_bytes, timeout=timeout)
+            if args[-1].endswith("/pulls/42") and args[:3] != ["api", "-X", "PATCH"]:
+                fetches["n"] += 1
+                if fetches["n"] == 2:
+                    d = json.loads(out.decode("utf-8"))
+                    d["mergeable"] = False
+                    d["mergeable_state"] = "dirty"
+                    return json.dumps(d).encode("utf-8")
+            return out
+        with self.assertRaisesRegex(RuntimeError, "pre-patch"):
+            _run(dirty_on_second)
+        self.assertEqual(gh_prepatch.patches, [])
+
+        # 5. Advisory check failure does not block when required check succeeded.
+        gh_adv = _FakeGh(body)
+        def adv_runner(args, *, input_bytes=None, timeout=60):
+            if "check-runs" in args[-1]:
+                return json.dumps(
+                    [
+                        {
+                            "check_runs": [
+                                {"name": "tests", "status": "completed", "conclusion": "success"},
+                                {"name": "advisory-bot", "status": "completed", "conclusion": "failure"},
+                            ]
+                        }
+                    ]
+                ).encode("utf-8")
+            return gh_adv(args, input_bytes=input_bytes, timeout=timeout)
+        _run(adv_runner)
+        self.assertEqual(len(gh_adv.patches), 1)
+        self.assertIn("Final status: FINAL_READY", gh_adv.body)
+
     def test_publish_rejects_mismatched_closing_gist_bindings(self):
         receipt = _valid_receipt()
         rec_sha = hashlib.sha256(receipt.encode("utf-8")).hexdigest()
