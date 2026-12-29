@@ -73,7 +73,7 @@ item per round.
 
 Use [scripts/stage5_stamp.py](scripts/stage5_stamp.py) to automate packet
 sealing (`pack`), deterministic provenance preflight (`preflight`), and guarded
-two-step publication (`publish --mode receipt`, then `publish --mode final-ready`;
+two-step publication (`publish --mode receipt`, then `publish --mode final-ready --packet <dir>`;
 GitHub REST `PATCH` is non-atomic, so callers must pass `--exclusive-owner` and
 hold verified exclusive PR-body ownership across read, write, and readback).
 

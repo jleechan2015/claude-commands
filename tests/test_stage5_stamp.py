@@ -597,6 +597,7 @@ class PackAndPublishTests(unittest.TestCase):
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
                 expected_check_ids=[101],
+                expected_required_checks=[("tests", None)],
                 gh_runner=fake_gh,
             )
         self.assertIn("Final status: FINAL_READY", fake_gh.body)
@@ -680,6 +681,7 @@ class PackAndPublishTests(unittest.TestCase):
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
                 expected_check_ids=[101],
+                expected_required_checks=[("tests", None)],
                 gh_runner=gh,
             )
         # Withdrawal PATCH reverted FINAL_READY back to WITHHELD and was verified.
@@ -711,6 +713,7 @@ class PackAndPublishTests(unittest.TestCase):
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
                 expected_check_ids=[101],
+                expected_required_checks=[("tests", None)],
                 gh_runner=runner_timeout,
             )
 
@@ -730,6 +733,7 @@ class PackAndPublishTests(unittest.TestCase):
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
                 expected_check_ids=[101],
+                expected_required_checks=[("tests", None)],
                 gh_runner=gh_base,
             )
 
@@ -755,6 +759,7 @@ class PackAndPublishTests(unittest.TestCase):
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
                 expected_check_ids=[101],
+                expected_required_checks=[("tests", None)],
                 gh_runner=gh_stuck,
             )
 
@@ -777,6 +782,7 @@ class PackAndPublishTests(unittest.TestCase):
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
                 expected_check_ids=[101],
+                expected_required_checks=[("tests", None)],
                 gh_runner=gh_lost,
             )
         self.assertEqual(len(gh_lost.patches), 2)
@@ -809,6 +815,8 @@ class PackAndPublishTests(unittest.TestCase):
                 exclusive_owner=True,
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
+                expected_check_ids=[101],
+                expected_required_checks=[("tests", None)],
                 gh_runner=pre_draft,
             )
         self.assertEqual(gh_pre.patches, [])
@@ -840,6 +848,7 @@ class PackAndPublishTests(unittest.TestCase):
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
                 expected_check_ids=[101],
+                expected_required_checks=[("tests", None)],
                 gh_runner=post_dirty,
             )
         self.assertEqual(len(gh_post.patches), 2)
@@ -851,7 +860,7 @@ class PackAndPublishTests(unittest.TestCase):
         body = _base_body(stamp=receipt)
         claim = stage5_stamp.compute_claim_sha256(body)[0]
 
-        def _run(gh_runner, expected_check_ids=None):
+        def _run(gh_runner, expected_check_ids=None, expected_required_checks=None):
             return stage5_stamp.publish_stamp(
                 repo="org/repo",
                 pr_number=42,
@@ -864,6 +873,11 @@ class PackAndPublishTests(unittest.TestCase):
                 expected_receipt_sha256=rec_sha,
                 expected_reviewer="reviewer-seat",
                 expected_check_ids=expected_check_ids,
+                expected_required_checks=(
+                    [("tests", None)]
+                    if expected_required_checks is None
+                    else expected_required_checks
+                ),
                 gh_runner=gh_runner,
             )
 
@@ -890,7 +904,7 @@ class PackAndPublishTests(unittest.TestCase):
                 ).encode("utf-8")
             return gh_app(args, input_bytes=input_bytes, timeout=timeout)
         with self.assertRaisesRegex(RuntimeError, "missing required check-run"):
-            _run(app_runner)
+            _run(app_runner, expected_required_checks=[("tests", 1)])
         self.assertEqual(gh_app.patches, [])
 
         # 3. No required checks without pinned --expected-check-id fails closed.
@@ -900,7 +914,7 @@ class PackAndPublishTests(unittest.TestCase):
                 return json.dumps([{"total_count": 0, "check_runs": []}]).encode("utf-8")
             return gh_empty(args, input_bytes=input_bytes, timeout=timeout)
         with self.assertRaisesRegex(RuntimeError, "expected-check-id"):
-            _run(empty_runner)
+            _run(empty_runner, expected_required_checks=[])
         self.assertEqual(gh_empty.patches, [])
 
         # 4. Replacement check-run ID rejected both when pinned ID differs and when unpinned.
@@ -948,7 +962,7 @@ class PackAndPublishTests(unittest.TestCase):
                 return json.dumps([page, page]).encode("utf-8")
             return gh_dup_st(args, input_bytes=input_bytes, timeout=timeout)
         with self.assertRaisesRegex(RuntimeError, "Duplicate commit status id"):
-            _run(dup_st_runner, expected_check_ids=None)
+            _run(dup_st_runner, expected_check_ids=None, expected_required_checks=[("legacy", None)])
         self.assertEqual(gh_dup_st.patches, [])
 
         # Sealed expected_required_checks catches pre-build removal, addition, and app_id reassignment (0 PATCHes).
@@ -979,6 +993,41 @@ class PackAndPublishTests(unittest.TestCase):
                     gh_runner=seal_runner,
                 )
             self.assertEqual(gh_seal.patches, [], label)
+
+        # Omitted expected_required_checks in final-ready mode raises ValueError (0 PATCHes).
+        gh_omit = _FakeGh(body, classic_contexts=[])
+        with self.assertRaisesRegex(ValueError, "expected_required_checks"):
+            stage5_stamp.publish_stamp(
+                repo="org/repo",
+                pr_number=42,
+                head=HEAD,
+                base=BASE,
+                claim_sha=claim,
+                receipt_text=receipt,
+                mode="final-ready",
+                exclusive_owner=True,
+                expected_receipt_sha256=rec_sha,
+                expected_reviewer="reviewer-seat",
+                expected_check_ids=[101],
+                gh_runner=gh_omit,
+            )
+        with self.assertRaisesRegex(ValueError, "not bool"):
+            stage5_stamp.publish_stamp(
+                repo="org/repo",
+                pr_number=42,
+                head=HEAD,
+                base=BASE,
+                claim_sha=claim,
+                receipt_text=receipt,
+                mode="final-ready",
+                exclusive_owner=True,
+                expected_receipt_sha256=rec_sha,
+                expected_reviewer="reviewer-seat",
+                expected_check_ids=[101],
+                expected_required_checks=[("tests", True)],
+                gh_runner=gh_omit,
+            )
+        self.assertEqual(gh_omit.patches, [])
 
         # 5. Dirty state appearing solely on the freshest pre-PATCH fetch produces zero PATCHes.
         gh_prepatch = _FakeGh(body)
@@ -1042,7 +1091,7 @@ class PackAndPublishTests(unittest.TestCase):
                 return json.dumps([{"state": "success", "statuses": [{"context": "legacy", "state": "success"}], "total_count": 1}]).encode("utf-8")
             return gh_leg1(args, input_bytes=input_bytes, timeout=timeout)
         with self.assertRaisesRegex(RuntimeError, "missing required check-run 'legacy'"):
-            _run(leg_bypass, expected_check_ids=[102])
+            _run(leg_bypass, expected_check_ids=[102], expected_required_checks=[("legacy", None)])
         self.assertEqual(gh_leg1.patches, [])
 
         gh_leg2 = _FakeGh(body, classic_contexts=["tests"])
@@ -1130,6 +1179,7 @@ class PackAndPublishTests(unittest.TestCase):
                     expected_receipt_sha256=rec_sha,
                     expected_reviewer="reviewer-seat",
                     expected_check_ids=[101],
+                    expected_required_checks=[("tests", None)],
                     gh_runner=gh,
                 )
             self.assertEqual(gh.patches, [])

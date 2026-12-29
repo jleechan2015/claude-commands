@@ -515,11 +515,6 @@ def _fetch_required_checks(
     return sorted(required, key=lambda item: (item[0], -1 if item[1] is None else item[1])), status
 
 
-def _fetch_required_contexts(repo: str, base_branch: str, gh_runner: GhRunner) -> tuple[list[str], dict]:
-    checks, status = _fetch_required_checks(repo, base_branch, gh_runner)
-    return sorted({ctx for ctx, _ in checks}), status
-
-
 def _write_sha256sums(out_dir: Path) -> str:
     entries: list[str] = []
     for path in sorted(out_dir.rglob("*")):
@@ -1038,11 +1033,25 @@ def publish_stamp(
     def _fetch_pr() -> dict:
         return json.loads(gh_runner(["api", f"repos/{repo}/pulls/{pr_number}"]).decode("utf-8"))
 
-    expected_req_checks: list[tuple[str, int | None]] | None = (
-        sorted(expected_required_checks, key=lambda item: (item[0], -1 if item[1] is None else item[1]))
-        if expected_required_checks is not None
-        else None
-    )
+    if mode == "final-ready" and expected_required_checks is None:
+        raise ValueError(
+            "expected_required_checks (from sealed packet --packet) is required for mode='final-ready'"
+        )
+    expected_req_checks: list[tuple[str, int | None]] | None = None
+    if expected_required_checks is not None:
+        validated_req: list[tuple[str, int | None]] = []
+        for entry in expected_required_checks:
+            if not isinstance(entry, tuple) or len(entry) != 2:
+                raise ValueError("expected_required_checks entries must be (context, app_id) pairs")
+            ctx, aid = entry
+            if not isinstance(ctx, str) or not ctx.strip():
+                raise ValueError("expected_required_checks context must be a non-empty string")
+            if aid is not None and (isinstance(aid, bool) or not isinstance(aid, int)):
+                raise ValueError("expected_required_checks app_id must be int or None (not bool)")
+            validated_req.append((ctx, aid))
+        expected_req_checks = sorted(
+            validated_req, key=lambda item: (item[0], -1 if item[1] is None else item[1])
+        )
 
     def _verify_readiness(pr_obj: dict, label: str) -> list[tuple[str, int | None]]:
         if pr_obj.get("draft") is not False:
@@ -1483,13 +1492,19 @@ def main(argv: list[str] | None = None) -> int:
             raw_req = p_meta.get("required_checks")
             if not isinstance(raw_req, list):
                 raise RuntimeError("Sealed packet pr.json missing 'required_checks' list")
-            bound_req_checks = [
-                (str(item["context"]), item.get("app_id"))
-                for item in raw_req
-                if isinstance(item, dict) and isinstance(item.get("context"), str)
-            ]
-            if len(bound_req_checks) != len(raw_req):
-                raise RuntimeError("Sealed packet pr.json has malformed 'required_checks' entry")
+            bound_req_checks = []
+            for item in raw_req:
+                if not isinstance(item, dict) or "context" not in item or "app_id" not in item:
+                    raise RuntimeError("Sealed packet pr.json has malformed 'required_checks' entry")
+                ctx = item["context"]
+                aid = item["app_id"]
+                if not isinstance(ctx, str) or not ctx.strip():
+                    raise RuntimeError("Sealed packet pr.json has empty 'context' in required_checks")
+                if aid is not None and (isinstance(aid, bool) or not isinstance(aid, int)):
+                    raise RuntimeError("Sealed packet pr.json has invalid 'app_id' in required_checks")
+                bound_req_checks.append((ctx, aid))
+        elif args.mode == "final-ready":
+            parser.error("--packet is required when --mode final-ready")
         result = publish_stamp(
             repo=args.repo,
             pr_number=args.pr,
