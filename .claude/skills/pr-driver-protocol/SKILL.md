@@ -9,10 +9,23 @@ A standalone, callable protocol for any agent (worker, babysit, human) that is d
 
 ## When to use this protocol
 
+- Before pushing a candidate commit to GitHub CI when source reviews apply
 - You just pushed a commit and need to wait for CI to come back
 - You see the same gate failure 2+ times in a row (worker or babysit perspective)
 - You are babysitting a worker that appears to be partial-fixing
 - You are tempted to do "one quick fix and re-push" — **stop, run this protocol first**
+
+## Pre-push local review batching
+
+Never push every review round to GitHub CI and reset the CI clock.
+
+1. Run all applicable source review seats locally (for example, Seat 1 + Seat 2) plus `/cs` and `/ponytail` when required against the pinned local commit and full diff **before** pushing.
+2. When reviewers uncover findings, collect every seat's output in one pass and separate blocking P0 defects from P1/P2 improvements.
+3. Batch **all** P0 fixes into one local pass, re-run the affected local tests and re-verify the local review seats until 0 P0 remain.
+4. Push **once** after local verification passes.
+5. Log P1/P2 findings in Beads (`br`) as follow-ups without pushing or resetting the CI clock.
+
+If a review or CI check uncovers a new P0 after pushing, return to step 1 locally rather than pushing one fix per round.
 
 ## The 5-step loop
 
@@ -78,6 +91,7 @@ one tree, run the repository's test command for each, and push one commit.
 ## Anti-patterns (will be flagged by the harness)
 
 - ❌ "Push one fix, wait, push another fix" — this is the failure mode
+- ❌ Pushing every review round to GitHub CI or resetting CI for P1/P2 findings — batch P0 fixes locally and log P1/P2 in Beads
 - ❌ `git add -A` to bundle fixes — staging must be selective per file
 - ❌ Reading only the first failure in `gh pr checks` — always read the full list
 - ❌ "CI pending, I'll wait and see" — CI pending is parallel-fix time, not idle time

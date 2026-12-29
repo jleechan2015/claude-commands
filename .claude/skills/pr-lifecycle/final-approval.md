@@ -71,6 +71,10 @@ media-embedding defects, batch every reported presentation fix into one body
 update before requesting a single cold re-check rather than fixing one format
 item per round.
 
+Use [scripts/stage5_stamp.py](scripts/stage5_stamp.py) to automate packet
+sealing (`pack`), deterministic provenance preflight (`preflight`), and guarded
+two-step publication (`publish --mode receipt`, then `publish --mode final-ready`).
+
 Freeze substantive PR-body prose, non-closing obligation records and evidence
 before review. The frozen ledger must link the candidate's authoritative
 [closeout task record](review-records.md#final-closeout-record), which tracks
