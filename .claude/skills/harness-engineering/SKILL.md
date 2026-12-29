@@ -170,6 +170,7 @@ VERIFICATION: <how to confirm the fix prevents recurrence>
 
 After user approval (or if invoked with `--fix`):
 - Apply the authorized harness fixes
+- For all harness changes, whether a PR or a direct commit, if the total change is over 150 LOC, run `/ponytail` and `/cs` to avoid bloat, defaulting to healthy cloud agents first and using local CLIs only if needed. Count the total change as additions plus deletions across all file classes. When the `/cs` review includes an explicit Ponytail-lane verdict, it satisfies `/ponytail`; do not run that lane twice. This shared rule does not relax a stricter repository gate. Run `/ponytail` and `/cs` before landing the direct commit. A direct commit that does not open a PR records the `/ponytail` and `/cs` receipts with the commit in the task record, and publishes each full sanitized review to an unlisted gist linked from that record, under the sanitization, revision-pinning, and `PUBLICATION BLOCKED` rules in [review-records](../pr-lifecycle/review-records.md#publication-and-receipt-integrity).
 - Run verification
 - Report what was changed
 
