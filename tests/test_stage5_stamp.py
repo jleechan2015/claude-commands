@@ -951,6 +951,35 @@ class PackAndPublishTests(unittest.TestCase):
             _run(dup_st_runner, expected_check_ids=None)
         self.assertEqual(gh_dup_st.patches, [])
 
+        # Sealed expected_required_checks catches pre-build removal, addition, and app_id reassignment (0 PATCHes).
+        for live_ctx, live_app, label in (
+            ([], None, "removal"),
+            ([("tests", None), ("extra", None)], None, "addition"),
+            ([("tests", 99)], 99, "app_id reassignment"),
+        ):
+            gh_seal = _FakeGh(body)
+            def seal_runner(args, *, input_bytes=None, timeout=60, _lc=live_ctx, _g=gh_seal):
+                if "required_status_checks" in args[-1]:
+                    return json.dumps({"checks": [{"context": c, "app_id": a} for c, a in _lc]}).encode("utf-8")
+                return _g(args, input_bytes=input_bytes, timeout=timeout)
+            with self.assertRaisesRegex(RuntimeError, "required checks drifted"):
+                stage5_stamp.publish_stamp(
+                    repo="org/repo",
+                    pr_number=42,
+                    head=HEAD,
+                    base=BASE,
+                    claim_sha=claim,
+                    receipt_text=receipt,
+                    mode="final-ready",
+                    exclusive_owner=True,
+                    expected_receipt_sha256=rec_sha,
+                    expected_reviewer="reviewer-seat",
+                    expected_check_ids=[101],
+                    expected_required_checks=[("tests", 17)],
+                    gh_runner=seal_runner,
+                )
+            self.assertEqual(gh_seal.patches, [], label)
+
         # 5. Dirty state appearing solely on the freshest pre-PATCH fetch produces zero PATCHes.
         gh_prepatch = _FakeGh(body)
         fetches = {"n": 0}

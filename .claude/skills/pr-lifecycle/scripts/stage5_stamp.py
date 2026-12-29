@@ -717,9 +717,10 @@ def pack_packet(
         ("\n".join(tsv_lines) + ("\n" if tsv_lines else "")).encode("utf-8")
     )
 
-    required_contexts, required_status = _fetch_required_contexts(
+    required_checks, required_status = _fetch_required_checks(
         repo, resolved_base_branch, gh_runner
     )
+    required_contexts = sorted({ctx for ctx, _ in required_checks})
     (out_dir / "required-contexts.txt").write_bytes(
         ("\n".join(required_contexts) + ("\n" if required_contexts else "")).encode("utf-8")
     )
@@ -801,6 +802,7 @@ def pack_packet(
         "body_length": len(body),
         "marker_counts": marker_counts,
         "check_summary": check_summary,
+        "required_checks": [{"context": ctx, "app_id": aid} for ctx, aid in required_checks],
         "required_contexts_status": required_status,
     }
     (out_dir / "pr.json").write_bytes((json.dumps(pr_meta, indent=2) + "\n").encode("utf-8"))
@@ -999,6 +1001,7 @@ def publish_stamp(
     expected_receipt_sha256: str,
     expected_reviewer: str,
     expected_check_ids: list[int] | None = None,
+    expected_required_checks: list[tuple[str, int | None]] | None = None,
     sleep_seconds: float = 0.0,
     gh_runner: GhRunner = default_gh_runner,
 ) -> dict:
@@ -1035,7 +1038,11 @@ def publish_stamp(
     def _fetch_pr() -> dict:
         return json.loads(gh_runner(["api", f"repos/{repo}/pulls/{pr_number}"]).decode("utf-8"))
 
-    expected_req_checks: list[tuple[str, int | None]] | None = None
+    expected_req_checks: list[tuple[str, int | None]] | None = (
+        sorted(expected_required_checks, key=lambda item: (item[0], -1 if item[1] is None else item[1]))
+        if expected_required_checks is not None
+        else None
+    )
 
     def _verify_readiness(pr_obj: dict, label: str) -> list[tuple[str, int | None]]:
         if pr_obj.get("draft") is not False:
@@ -1360,6 +1367,7 @@ def _build_parser() -> argparse.ArgumentParser:
     pub_p.add_argument("--receipt-sha256", required=True)
     pub_p.add_argument("--reviewer", required=True)
     pub_p.add_argument("--expected-check-id", dest="expected_check_ids", action="append", type=int, default=[])
+    pub_p.add_argument("--packet", type=Path, help="Optional sealed packet dir to bind required (context, app_id) checks")
     pub_p.add_argument("--mode", required=True, choices=("receipt", "final-ready"))
     pub_p.add_argument("--exclusive-owner", action="store_true")
     pub_p.add_argument("--lock-file", type=Path)
@@ -1464,6 +1472,24 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if result["passed"] else 1
 
     if args.command == "publish":
+        bound_req_checks: list[tuple[str, int | None]] | None = None
+        if args.packet is not None:
+            m_errs = verify_packet_manifest(args.packet)
+            if m_errs:
+                raise RuntimeError("Invalid sealed packet: " + "; ".join(m_errs))
+            p_meta = json.loads(_read_utf8_exact(args.packet / "pr.json"))
+            if p_meta.get("head") != args.head or p_meta.get("base") != args.base or p_meta.get("claim_sha256") != args.claim_sha:
+                raise RuntimeError("Sealed packet metadata does not match publish head/base/claim_sha")
+            raw_req = p_meta.get("required_checks")
+            if not isinstance(raw_req, list):
+                raise RuntimeError("Sealed packet pr.json missing 'required_checks' list")
+            bound_req_checks = [
+                (str(item["context"]), item.get("app_id"))
+                for item in raw_req
+                if isinstance(item, dict) and isinstance(item.get("context"), str)
+            ]
+            if len(bound_req_checks) != len(raw_req):
+                raise RuntimeError("Sealed packet pr.json has malformed 'required_checks' entry")
         result = publish_stamp(
             repo=args.repo,
             pr_number=args.pr,
@@ -1477,6 +1503,7 @@ def main(argv: list[str] | None = None) -> int:
             expected_receipt_sha256=args.receipt_sha256,
             expected_reviewer=args.reviewer,
             expected_check_ids=args.expected_check_ids,
+            expected_required_checks=bound_req_checks,
             sleep_seconds=args.sleep_seconds,
         )
         if args.json:
