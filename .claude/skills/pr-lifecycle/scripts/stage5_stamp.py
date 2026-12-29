@@ -399,6 +399,28 @@ def _flatten_pages(raw_json: bytes, list_key: str | None = None) -> list[dict]:
     return out
 
 
+def _parse_strict_pages(raw_json: bytes, list_key: str | None = None) -> list[dict]:
+    """Decode `--paginate --slurp` JSON strictly, rejecting malformed pages/entries."""
+    pages = json.loads(raw_json.decode("utf-8"))
+    if not isinstance(pages, list):
+        raise RuntimeError(f"Malformed paginated API response: expected list, got {type(pages).__name__}")
+    out: list[dict] = []
+    for page in pages:
+        if list_key is not None:
+            if not isinstance(page, dict) or not isinstance(page.get(list_key), list):
+                raise RuntimeError(f"Malformed paginated page: expected object with list '{list_key}'")
+            items = page[list_key]
+        else:
+            if not isinstance(page, list):
+                raise RuntimeError("Malformed paginated page: expected list")
+            items = page
+        for entry in items:
+            if not isinstance(entry, dict):
+                raise RuntimeError("Malformed paginated entry: expected object")
+            out.append(entry)
+    return out
+
+
 def _is_not_found_error(exc: Exception) -> bool:
     if isinstance(exc, subprocess.CalledProcessError):
         stderr = (exc.stderr or b"").decode("utf-8", errors="replace")
@@ -435,7 +457,9 @@ def _fetch_required_checks(
             app_id = chk.get("app_id")
             if app_id is not None and (isinstance(app_id, bool) or not isinstance(app_id, int)):
                 raise ValueError("Expected integer 'app_id' in branch protection check entry")
-            required.add((chk["context"], app_id))
+            # GitHub classic branch protection uses -1 to mean "any GitHub App".
+            normalized_app = None if app_id == -1 else app_id
+            required.add((chk["context"], normalized_app))
             check_names_with_app.add(chk["context"])
         for ctx in raw_contexts or []:
             if ctx.strip() and ctx not in check_names_with_app:
@@ -453,12 +477,7 @@ def _fetch_required_checks(
         raw = gh_runner(
             ["api", "--paginate", "--slurp", f"repos/{repo}/rules/branches/{encoded}?per_page=100"]
         )
-        parsed = json.loads(raw.decode("utf-8"))
-        if not isinstance(parsed, list):
-            raise ValueError(f"Expected array from rulesets API, got {type(parsed).__name__}")
-        for rule in _flatten_pages(raw):
-            if not isinstance(rule, dict):
-                raise ValueError("Expected object entry in rulesets API response")
+        for rule in _parse_strict_pages(raw):
             if rule.get("type") == "required_status_checks":
                 req_checks = (rule.get("parameters") or {}).get("required_status_checks")
                 if req_checks is not None and not isinstance(req_checks, list):
@@ -663,13 +682,17 @@ def pack_packet(
     )
     tsv_lines: list[str] = []
     check_summary: dict[str, int] = {}
-    for run in _flatten_pages(checks_raw, list_key="check_runs"):
+    for run in _parse_strict_pages(checks_raw, list_key="check_runs"):
         status = str(run.get("status") or "")
         conclusion = str(run.get("conclusion") or "")
+        app_id = (run.get("app") or {}).get("id") if isinstance(run.get("app"), dict) else ""
         tsv_lines.append(
             "\t".join(
-                str(run.get(k) or "")
-                for k in ("name", "status", "conclusion", "completed_at", "html_url")
+                [
+                    *(str(run.get(k) or "") for k in ("name", "status", "conclusion", "completed_at", "html_url")),
+                    str(run.get("id") or ""),
+                    str(app_id if app_id is not None else ""),
+                ]
             )
         )
         key = f"{status}:{conclusion or 'none'}"
@@ -959,7 +982,7 @@ def publish_stamp(
     lock_path: Path | None = None,
     expected_receipt_sha256: str,
     expected_reviewer: str,
-    ci_exception: str | None = None,
+    expected_check_ids: list[int] | None = None,
     sleep_seconds: float = 0.0,
     gh_runner: GhRunner = default_gh_runner,
 ) -> dict:
@@ -1010,33 +1033,39 @@ def publish_stamp(
         checks_raw = gh_runner(
             ["api", "--paginate", "--slurp", f"repos/{repo}/commits/{head}/check-runs?per_page=100"]
         )
-        pages = json.loads(checks_raw.decode("utf-8"))
-        if not isinstance(pages, list):
-            raise RuntimeError(f"{label}: malformed check-runs response (expected page list)")
-        runs: list[dict] = []
-        for page in pages:
-            if not isinstance(page, dict) or not isinstance(page.get("check_runs"), list):
-                raise RuntimeError(f"{label}: malformed check-runs page")
-            for entry in page["check_runs"]:
-                if not isinstance(entry, dict):
-                    raise RuntimeError(f"{label}: malformed check-run entry")
-                runs.append(entry)
+        runs = _parse_strict_pages(checks_raw, list_key="check_runs")
 
-        has_ci_exception = bool(ci_exception and ci_exception.strip())
-        bad_conclusions = {"failure", "cancelled", "timed_out", "action_required", "startup_failure"}
+        pinned_ids = set(expected_check_ids or [])
+        if any(isinstance(i, bool) or not isinstance(i, int) or i <= 0 for i in pinned_ids):
+            raise ValueError("expected_check_ids must contain positive integers")
+
+        # Validate legacy commit statuses when present.
+        status_by_ctx: dict[str, str] = {}
+        try:
+            st_raw = gh_runner(["api", f"repos/{repo}/commits/{head}/status"])
+            st_data = json.loads(st_raw.decode("utf-8"))
+            if isinstance(st_data, dict) and isinstance(st_data.get("statuses"), list):
+                for entry in st_data["statuses"]:
+                    if isinstance(entry, dict) and isinstance(entry.get("context"), str):
+                        status_by_ctx[entry["context"]] = str(entry.get("state") or "")
+        except Exception as exc:
+            if not _is_not_found_error(exc):
+                raise RuntimeError(f"{label}: failed to query commit statuses: {exc}") from exc
+
+        def _app_matches(run: dict, required_app_id: int | None) -> bool:
+            if required_app_id is None:
+                return True
+            app = run.get("app")
+            aid = app.get("id") if isinstance(app, dict) else None
+            return not isinstance(aid, bool) and isinstance(aid, int) and aid == required_app_id
+
         if req_checks:
             for ctx, required_app_id in req_checks:
                 matching = [
-                    r
-                    for r in runs
-                    if r.get("name") == ctx
-                    and (
-                        required_app_id is None
-                        or (isinstance(r.get("app"), dict) and r["app"].get("id") == required_app_id)
-                    )
+                    r for r in runs if r.get("name") == ctx and _app_matches(r, required_app_id)
                 ]
                 if not matching:
-                    if has_ci_exception:
+                    if required_app_id is None and status_by_ctx.get(ctx) == "success":
                         continue
                     raise RuntimeError(
                         f"{label}: missing required check-run '{ctx}' (app_id={required_app_id})"
@@ -1050,21 +1079,30 @@ def publish_stamp(
                         f"{label}: required check-run '{ctx}' (app_id={required_app_id}) "
                         f"not completed success: {states}"
                     )
-        elif not runs:
-            if not has_ci_exception:
-                raise RuntimeError(
-                    f"{label}: no required checks and zero check-runs; pass --ci-exception with governing reason"
-                )
-        else:
-            for run in runs:
-                if run.get("status") == "completed" and run.get("conclusion") in bad_conclusions:
+                if pinned_ids and not any(r.get("id") in pinned_ids for r in matching):
                     raise RuntimeError(
-                        f"{label}: check-run '{run.get('name')}' failed ({run.get('conclusion')})"
+                        f"{label}: required check-run '{ctx}' does not match any pinned check-run id"
                     )
-            if not any(
-                r.get("status") == "completed" and r.get("conclusion") == "success" for r in runs
-            ) and not has_ci_exception:
-                raise RuntimeError(f"{label}: no completed successful check-run found")
+        elif not pinned_ids:
+            raise RuntimeError(
+                f"{label}: no required checks configured; pass --expected-check-id for every gating check-run"
+            )
+
+        if pinned_ids:
+            by_id = {
+                r.get("id"): r
+                for r in runs
+                if not isinstance(r.get("id"), bool) and isinstance(r.get("id"), int)
+            }
+            for cid in sorted(pinned_ids):
+                run = by_id.get(cid)
+                if run is None:
+                    raise RuntimeError(f"{label}: pinned check-run id {cid} not found")
+                if run.get("status") != "completed" or run.get("conclusion") != "success":
+                    raise RuntimeError(
+                        f"{label}: pinned check-run id {cid} not completed success: "
+                        f"({run.get('status')}, {run.get('conclusion')})"
+                    )
 
     actual_receipt_sha256 = _sha256_text(receipt_text)
     def _assert_tuple(pr_obj: dict, label: str, *, check_readiness: bool = False) -> tuple[str, dict[str, int], dict[str, dict]]:
@@ -1279,7 +1317,7 @@ def _build_parser() -> argparse.ArgumentParser:
     pub_p.add_argument("--receipt", required=True, type=Path)
     pub_p.add_argument("--receipt-sha256", required=True)
     pub_p.add_argument("--reviewer", required=True)
-    pub_p.add_argument("--ci-exception")
+    pub_p.add_argument("--expected-check-id", dest="expected_check_ids", action="append", type=int, default=[])
     pub_p.add_argument("--mode", required=True, choices=("receipt", "final-ready"))
     pub_p.add_argument("--exclusive-owner", action="store_true")
     pub_p.add_argument("--lock-file", type=Path)
@@ -1396,7 +1434,7 @@ def main(argv: list[str] | None = None) -> int:
             lock_path=args.lock_file,
             expected_receipt_sha256=args.receipt_sha256,
             expected_reviewer=args.reviewer,
-            ci_exception=args.ci_exception,
+            expected_check_ids=args.expected_check_ids,
             sleep_seconds=args.sleep_seconds,
         )
         if args.json:
