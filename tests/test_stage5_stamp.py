@@ -421,6 +421,7 @@ class PackAndPublishTests(unittest.TestCase):
                 gh_runner=fake_gh,
                 git_runner=self._fake_git,
             )
+            self.assertEqual(meta["repo"], "org/repo")
             self.assertEqual(meta["diff_base"], DIFF_BASE)
             self.assertIn(DIFF_BASE, (out / "full.diff").read_text(encoding="utf-8"))
             self.assertEqual(
@@ -431,6 +432,40 @@ class PackAndPublishTests(unittest.TestCase):
             # Tampering with body.md breaks manifest verification.
             (out / "body.md").write_text("tampered\n", encoding="utf-8")
             self.assertTrue(stage5_stamp.verify_packet_manifest(out))
+
+            # CLI publish --packet rejects repo and PR-number mismatches before touching GitHub.
+            pkt_ok = Path(td) / "pkt_ok"
+            meta_ok = stage5_stamp.pack_packet(
+                repo="org/repo",
+                pr_number=42,
+                out_dir=pkt_ok,
+                git_dir=Path(td),
+                gh_runner=_FakeGh(_base_body(), classic_contexts=["tests"]),
+                git_runner=self._fake_git,
+            )
+            rec_file = Path(td) / "rec.md"
+            rec_text = _valid_receipt()
+            rec_file.write_bytes(rec_text.encode("utf-8"))
+            rec_sha = hashlib.sha256(rec_text.encode("utf-8")).hexdigest()
+            for bad_repo, bad_pr in (("other/repo", "42"), ("org/repo", "99")):
+                with self.assertRaisesRegex(RuntimeError, "repo/pr/head/base/claim_sha"):
+                    stage5_stamp.main(
+                        [
+                            "publish",
+                            "--repo", bad_repo,
+                            "--pr", bad_pr,
+                            "--head", meta_ok["head"],
+                            "--base", meta_ok["base"],
+                            "--claim-sha", meta_ok["claim_sha256"],
+                            "--receipt", str(rec_file),
+                            "--receipt-sha256", rec_sha,
+                            "--reviewer", "reviewer-seat",
+                            "--expected-check-id", "101",
+                            "--packet", str(pkt_ok),
+                            "--mode", "final-ready",
+                            "--exclusive-owner",
+                        ]
+                    )
             # Path traversal and incomplete packets fail verification.
             bad_pkt = Path(td) / "bad_pkt"
             bad_pkt.mkdir()

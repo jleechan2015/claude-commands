@@ -780,6 +780,7 @@ def pack_packet(
     )
 
     pr_meta = {
+        "repo": repo,
         "number": pr_data.get("number"),
         "state": pr_data.get("state"),
         "draft": pr_data.get("draft"),
@@ -1376,7 +1377,7 @@ def _build_parser() -> argparse.ArgumentParser:
     pub_p.add_argument("--receipt-sha256", required=True)
     pub_p.add_argument("--reviewer", required=True)
     pub_p.add_argument("--expected-check-id", dest="expected_check_ids", action="append", type=int, default=[])
-    pub_p.add_argument("--packet", type=Path, help="Optional sealed packet dir to bind required (context, app_id) checks")
+    pub_p.add_argument("--packet", type=Path, help="Sealed packet dir (required for --mode final-ready) to bind repo, PR, base/head, claim, and required checks")
     pub_p.add_argument("--mode", required=True, choices=("receipt", "final-ready"))
     pub_p.add_argument("--exclusive-owner", action="store_true")
     pub_p.add_argument("--lock-file", type=Path)
@@ -1487,8 +1488,14 @@ def main(argv: list[str] | None = None) -> int:
             if m_errs:
                 raise RuntimeError("Invalid sealed packet: " + "; ".join(m_errs))
             p_meta = json.loads(_read_utf8_exact(args.packet / "pr.json"))
-            if p_meta.get("head") != args.head or p_meta.get("base") != args.base or p_meta.get("claim_sha256") != args.claim_sha:
-                raise RuntimeError("Sealed packet metadata does not match publish head/base/claim_sha")
+            if (
+                p_meta.get("repo") != args.repo
+                or p_meta.get("number") != args.pr
+                or p_meta.get("head") != args.head
+                or p_meta.get("base") != args.base
+                or p_meta.get("claim_sha256") != args.claim_sha
+            ):
+                raise RuntimeError("Sealed packet metadata does not match publish repo/pr/head/base/claim_sha")
             raw_req = p_meta.get("required_checks")
             if not isinstance(raw_req, list):
                 raise RuntimeError("Sealed packet pr.json missing 'required_checks' list")
