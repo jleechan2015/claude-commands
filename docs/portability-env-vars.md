@@ -65,6 +65,9 @@ host aliases, names and paths at `${XDG_CONFIG_HOME:-$HOME/.config}/jleechan-ski
 | `CLAUDE_CODE_GOAL_CHECKIN_MINUTES` | Claude Code goal check-in base interval in minutes; `0` disables check-ins and automatic retries | runtime configuration | `30` (later intervals back off) |
 | `HERMES_HOME` | Hermes agent home | — | `$HOME/.hermes` if it exists; otherwise skip Hermes steps |
 | `OPERATOR_GH_LOGIN` | GitHub login of the human operator | `gh api user -q .login` | — |
+| `GH_PROMPT_DISABLED` | Disable interactive prompts in non-interactive `gh` calls | Set to `1` by helper scripts | `1` |
+| `GH_NO_UPDATE_NOTIFIER` | Suppress `gh` update banners in parsed stdout/stderr | Set to `1` by helper scripts | `1` |
+| `GH_PAGER` | Disable pager wrapping in non-interactive `gh` calls | Set to `""` by helper scripts | `""` |
 | `MEM0_HOOKS_DIR` / `MEM0_PYTHON` | mem0 hook directory / interpreter | — | unset: skip mem0 steps / `python3` |
 | `COMFYUI_HOME` | ComfyUI install | — | required where used |
 | `HARBOR_VENV` | Path to the dedicated Harbor `0.25.0` virtualenv for `harbor-experiment` / `harbor_codex_egress` | — | required where used |

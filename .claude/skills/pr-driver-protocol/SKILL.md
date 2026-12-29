@@ -1,6 +1,6 @@
 ---
 name: pr-driver-protocol
-description: "Use after every `git push` on a PR — enumerates ALL current gate failures, fixes ALL in one local pass, and pushes once. The fix-all-before-push invariant."
+description: "Batch local pre-push review fixes and, after every `git push`, enumerate ALL current gate failures, fix ALL in one local pass, and push once. The fix-all-before-push invariant."
 ---
 
 # PR driver protocol — fix-all before push
@@ -19,11 +19,11 @@ A standalone, callable protocol for any agent (worker, babysit, human) that is d
 
 Never push every review round to GitHub CI and reset the CI clock.
 
-1. Run all applicable source review seats locally (for example, Seat 1 + Seat 2) plus `/cs` and `/ponytail` when required against the pinned local commit and full diff **before** pushing.
+1. Where local review seats apply, run all applicable source review seats (for example, Seat 1 + Seat 2) plus `/cs` and `/ponytail` when required against the pinned local commit and full diff **before** pushing.
 2. When reviewers uncover findings, collect every seat's output in one pass and separate blocking P0 defects from P1/P2 improvements.
-3. Batch **all** P0 fixes into one local pass, re-run the affected local tests and re-verify the local review seats until 0 P0 remain.
+3. Batch **all** P0 fixes into one local pass, re-run the affected local tests and re-verify the local review seats within the lifecycle's existing assignment and round budgets until 0 P0 remain.
 4. Push **once** after local verification passes.
-5. Log P1/P2 findings in Beads (`br`) as follow-ups without pushing or resetting the CI clock.
+5. Log P1/P2 findings in Beads (`br`) or the repository's issue tracker as follow-ups without pushing or resetting the CI clock.
 
 If a review or CI check uncovers a new P0 after pushing, return to step 1 locally rather than pushing one fix per round.
 

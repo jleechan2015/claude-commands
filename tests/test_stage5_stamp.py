@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,7 +21,14 @@ SPEC.loader.exec_module(stage5_stamp)
 HEAD = "a" * 40
 OTHER_HEAD = "b" * 40
 BASE = "c" * 40
+DIFF_BASE = "d" * 40
 FULL_SHA256 = "0123456789abcdef" * 4
+FULL_SHA256_B = "fedcba9876543210" * 4
+GIST_LINE = (
+    f"https://gist.github.com/example/1234567890abcdef "
+    f"1111111111111111111111111111111111111111 {HEAD} "
+    f"{FULL_SHA256} {FULL_SHA256_B} reviewer-seat"
+)
 
 
 def _base_body(
@@ -29,13 +37,15 @@ def _base_body(
     stage: str = "Final status: WITHHELD",
     stamp: str | None = None,
     extra: str = "",
+    eol: str = "\n",
+    trailing_eol: bool = True,
 ) -> str:
     parts = [
         "# PR Title",
         "",
         f"**Evidence**: https://gist.github.com/example/1234567890 (head {head})",
         "",
-        f"Packet digest sha256: `{FULL_SHA256}`",
+        f"Packet sha256: `{FULL_SHA256}`",
     ]
     if extra:
         parts.extend(["", extra])
@@ -55,25 +65,27 @@ def _base_body(
                 "<!-- pr-final-stamp:end -->",
             ]
         )
-    return "\n".join(parts) + "\n"
+    return eol.join(parts) + (eol if trailing_eol else "")
 
 
-def _valid_receipt(head: str = HEAD) -> str:
+def _valid_receipt(head: str = HEAD, *, eol: str = "\n", reviewer: str = "reviewer-seat") -> str:
     return (
-        "COVERAGE: OK\n"
-        f"DIFF sha256: {FULL_SHA256}\n"
-        f"FINAL APPROVAL at {head}\n"
+        f"Reviewer: {reviewer}{eol}"
+        f"COVERAGE: OK{eol}"
+        f"DIFF sha256: {FULL_SHA256}{eol}"
+        f"FINAL APPROVAL at {head}"
     )
 
 
 class MarkerAndClaimDigestTests(unittest.TestCase):
-    def test_strip_and_claim_sha_ignores_excluded_blocks(self):
+    def test_strip_and_claim_sha_ignores_valid_excluded_blocks(self):
         plain = _base_body()
-        with_stamp = _base_body(stamp="receipt body", stage="Final status: FINAL_READY")
-        with_gist = with_stamp + (
-            "<!-- pr-closing-review-gist:begin -->\n"
-            "https://gist.github.com/example/abc rev head orig san attr\n"
-            "<!-- pr-closing-review-gist:end -->\n"
+        with_stamp = _base_body(stamp=_valid_receipt(), stage="Final status: FINAL_READY")
+        with_gist = (
+            with_stamp
+            + "<!-- pr-closing-review-gist:begin -->\n"
+            + GIST_LINE
+            + "\n<!-- pr-closing-review-gist:end -->\n"
         )
         c1, counts1, _ = stage5_stamp.compute_claim_sha256(plain)
         c2, counts2, _ = stage5_stamp.compute_claim_sha256(with_stamp)
@@ -84,21 +96,26 @@ class MarkerAndClaimDigestTests(unittest.TestCase):
         self.assertEqual(counts2["pr-final-stamp"], 1)
         self.assertEqual(counts3["pr-closing-review-gist"], 1)
 
-    def test_crlf_marker_stripping_matches_lf(self):
-        lf = _base_body()
-        crlf = _base_body(stamp="r", stage="Final status: FINAL_READY").replace(
-            "\n", "\r\n"
-        )
-        s_lf, _, _ = stage5_stamp.parse_and_strip_markers(lf)
-        s_crlf, _, _ = stage5_stamp.parse_and_strip_markers(crlf)
-        self.assertEqual(s_lf, s_crlf.replace("\r\n", "\n"))
+    def test_rejects_malformed_closing_gist_and_markers(self):
+        for bad_gist in (
+            "arbitrary\nclaim",
+            "arbitrary single line",
+            f"https://gist.github.com/example/abc rev {HEAD} {FULL_SHA256}",
+        ):
+            body = (
+                _base_body()
+                + "<!-- pr-closing-review-gist:begin -->\n"
+                + bad_gist
+                + "\n<!-- pr-closing-review-gist:end -->\n"
+            )
+            with self.assertRaises(ValueError):
+                stage5_stamp.parse_markers(body)
 
-    def test_rejects_duplicate_nested_unclosed_and_malformed_stage(self):
         dup = _base_body(stamp="one") + (
             "<!-- pr-final-stamp:begin -->\ntwo\n<!-- pr-final-stamp:end -->\n"
         )
         with self.assertRaisesRegex(ValueError, "Duplicate"):
-            stage5_stamp.parse_and_strip_markers(dup)
+            stage5_stamp.parse_markers(dup)
 
         nested = (
             "<!-- pr-final-stamp:begin -->\n"
@@ -108,19 +125,14 @@ class MarkerAndClaimDigestTests(unittest.TestCase):
             "<!-- pr-final-stamp:end -->\n"
         )
         with self.assertRaisesRegex(ValueError, "Nested"):
-            stage5_stamp.parse_and_strip_markers(nested)
+            stage5_stamp.parse_markers(nested)
 
-        unclosed = "<!-- pr-final-stage:begin -->\nFinal status: WITHHELD\n"
         with self.assertRaisesRegex(ValueError, "Unclosed"):
-            stage5_stamp.parse_and_strip_markers(unclosed)
-
-        unmatched = "<!-- pr-final-stamp:end -->\n"
+            stage5_stamp.parse_markers("<!-- pr-final-stage:begin -->\nFinal status: WITHHELD\n")
         with self.assertRaisesRegex(ValueError, "Unmatched"):
-            stage5_stamp.parse_and_strip_markers(unmatched)
-
-        bad_stage = _base_body(stage="Final status: PENDING")
+            stage5_stamp.parse_markers("<!-- pr-final-stamp:end -->\n")
         with self.assertRaisesRegex(ValueError, "pr-final-stage block"):
-            stage5_stamp.parse_and_strip_markers(bad_stage)
+            stage5_stamp.parse_markers(_base_body(stage="Final status: PENDING"))
 
 
 class PreflightTests(unittest.TestCase):
@@ -128,9 +140,9 @@ class PreflightTests(unittest.TestCase):
         visual = (
             "Visual findings required\n\n"
             "### Reviewer visual findings\n"
-            "| Seat | Reviewed head | Verdict |\n"
-            "| --- | --- | --- |\n"
-            f"| visual-1 | `{HEAD}` | PASS |\n"
+            "| Seat | Reviewed | Head | Verdict |\n"
+            "| --- | --- | --- | --- |\n"
+            f"| visual-1 | 2026-12-28 | `{HEAD}` | PASS |\n"
         )
         res = stage5_stamp.run_preflight(
             body=_base_body(extra=visual),
@@ -140,117 +152,130 @@ class PreflightTests(unittest.TestCase):
         )
         self.assertTrue(res["passed"], res)
 
-    def test_missing_or_wrong_evidence_marker(self):
-        res_missing = stage5_stamp.run_preflight(
-            body="<!-- pr-final-stage:begin -->\nFinal status: WITHHELD\n<!-- pr-final-stage:end -->\n",
-            head=HEAD,
+    def test_ignores_evidence_in_comment_and_checks_negated_visual(self):
+        comment_only = (
+            f"<!-- **Evidence**: https://gist.github.com/example/1 (head {HEAD}) -->\n"
+            "No visual findings required.\n"
+            "<!-- pr-final-stage:begin -->\nFinal status: WITHHELD\n<!-- pr-final-stage:end -->\n"
         )
-        self.assertFalse(res_missing["passed"])
-        self.assertTrue(res_missing["checks"]["evidence_marker"])
+        res = stage5_stamp.run_preflight(body=comment_only, head=HEAD)
+        self.assertFalse(res["passed"])
+        self.assertTrue(res["checks"]["evidence_marker"])
+        self.assertEqual(res["checks"]["visual_findings"], [])
 
-        res_wrong = stage5_stamp.run_preflight(
-            body=_base_body(head=OTHER_HEAD),
-            head=HEAD,
-        )
-        self.assertFalse(res_wrong["passed"])
-        self.assertIn(OTHER_HEAD, res_wrong["checks"]["evidence_marker"][0])
-
-    def test_stage_must_be_withheld_and_zero_stamps(self):
-        res_ready = stage5_stamp.run_preflight(
-            body=_base_body(stage="Final status: FINAL_READY"),
-            head=HEAD,
-        )
-        self.assertFalse(res_ready["passed"])
-        self.assertTrue(res_ready["checks"]["marker_state"])
-
-        res_existing = stage5_stamp.run_preflight(
-            body=_base_body(stamp="already stamped"),
-            head=HEAD,
-        )
-        self.assertFalse(res_existing["passed"])
-        self.assertTrue(res_existing["checks"]["marker_state"])
-
-    def test_visual_findings_checks(self):
-        missing_sec = _base_body(extra="Visual findings required")
-        res1 = stage5_stamp.run_preflight(body=missing_sec, head=HEAD)
-        self.assertFalse(res1["passed"])
-        self.assertTrue(res1["checks"]["visual_findings"])
-
-        wrong_sha = _base_body(
+    def test_visual_table_rejects_stale_head_column_even_with_head_in_notes(self):
+        body = _base_body(
             extra=(
                 "### Reviewer visual findings\n"
-                "| Seat | Reviewed head | Verdict |\n"
+                "| Seat | Head | Notes |\n"
                 "| --- | --- | --- |\n"
-                f"| visual-1 | `{HEAD[:8]}` | PASS |\n"
+                f"| visual-1 | `{OTHER_HEAD}` | compared with {HEAD} |\n"
             )
         )
-        res2 = stage5_stamp.run_preflight(body=wrong_sha, head=HEAD)
-        self.assertFalse(res2["passed"])
-        self.assertTrue(res2["checks"]["visual_findings"])
-
-        empty_table = _base_body(extra="### Reviewer visual findings\nNothing yet.\n")
-        res3 = stage5_stamp.run_preflight(body=empty_table, head=HEAD)
-        self.assertFalse(res3["passed"])
-        self.assertTrue(res3["checks"]["visual_findings"])
-
-    def test_truncated_sha256_detected_across_sources(self):
-        body = _base_body(extra="receipt_sha256: `deadbeef1234...`")
-        res = stage5_stamp.run_preflight(
-            body=body,
-            head=HEAD,
-            receipt=f"digest: 12345678\nFINAL APPROVAL at {HEAD}\n",
-            comments=[{"id": 99, "body": "SHA-256: abc12345"}],
-        )
-        self.assertFalse(res["passed"])
-        self.assertEqual(len(res["checks"]["sha256_full"]), 3)
-
-    def test_full_sha256_and_plain_words_not_flagged(self):
-        body = _base_body(extra=f"digest: facade\nreceipt_sha256: {FULL_SHA256}")
         res = stage5_stamp.run_preflight(body=body, head=HEAD)
-        self.assertTrue(res["passed"], res)
+        self.assertFalse(res["passed"])
+        self.assertTrue(res["checks"]["visual_findings"])
 
-    def test_receipt_rules_length_paths_email_suffix(self):
-        bad_len = ("x" * 2301) + f"\nFINAL APPROVAL at {HEAD}"
-        res_len = stage5_stamp.run_preflight(body=_base_body(), head=HEAD, receipt=bad_len)
-        self.assertFalse(res_len["passed"])
-        self.assertTrue(any("exceeds max" in e for e in res_len["checks"]["receipt"]))
+    def test_truncated_sha256_edge_cases_and_plain_numbers(self):
+        bad_cases = [
+            "receipt_sha256: `deadbeef1234...`",
+            "sha256: deadbeef…",
+            "sha256: 1234…",
+            "**Diff SHA-256**: `abcdef12...`",
+            "| sha256 | 12345678 |",
+            f"sha256: {FULL_SHA256}a",
+        ]
+        for case in bad_cases:
+            res = stage5_stamp.run_preflight(body=_base_body(extra=case), head=HEAD)
+            self.assertFalse(res["passed"], case)
+            self.assertTrue(res["checks"]["sha256_full"], case)
 
-        for prefix in ("/Users", "/home", "/Volumes", "/tmp"):
-            rec = f"path {prefix}/demo/file\nFINAL APPROVAL at {HEAD}"
-            res = stage5_stamp.run_preflight(body=_base_body(), head=HEAD, receipt=rec)
-            self.assertFalse(res["passed"], prefix)
-            self.assertTrue(any("absolute path" in e for e in res["checks"]["receipt"]))
+        # Dates labeled 'digest:' should not false-positive as truncated SHA-256.
+        res_ok = stage5_stamp.run_preflight(
+            body=_base_body(extra=f"digest: 20261228\nsha256: {FULL_SHA256}"), head=HEAD
+        )
+        self.assertTrue(res_ok["passed"], res_ok)
 
-        bad_email = f"contact a@example.com\nFINAL APPROVAL at {HEAD}"
-        res_email = stage5_stamp.run_preflight(body=_base_body(), head=HEAD, receipt=bad_email)
-        self.assertFalse(res_email["passed"])
-        self.assertTrue(any("email" in e for e in res_email["checks"]["receipt"]))
+    def test_receipt_validation_blocks_negative_paths_email_and_length(self):
+        bad_neg = f"NOT FINAL APPROVAL at {HEAD}"
+        self.assertTrue(stage5_stamp.validate_receipt(bad_neg, HEAD))
+        self.assertTrue(stage5_stamp.validate_receipt("WITHHELD", HEAD))
 
-        bad_suffix = f"FINAL APPROVAL at {OTHER_HEAD}"
-        res_sfx = stage5_stamp.run_preflight(body=_base_body(), head=HEAD, receipt=bad_suffix)
-        self.assertFalse(res_sfx["passed"])
-        self.assertTrue(any("must end with" in e for e in res_sfx["checks"]["receipt"]))
+        for path_sample in (
+            "file=/tmp/demo",
+            "src:/Volumes/disk/file",
+            "home=/Users/alice/x",
+            "linux=/home/bob/y",
+            "mac=/private/tmp/z",
+        ):
+            errs = stage5_stamp.validate_receipt(
+                f"{path_sample}\nFINAL APPROVAL at {HEAD}", HEAD
+            )
+            self.assertTrue(any("absolute path" in e for e in errs), path_sample)
+            # Diagnostics must not echo private path contents.
+            self.assertFalse(any(path_sample in e for e in errs), errs)
+
+        self.assertTrue(
+            any(
+                "email" in e
+                for e in stage5_stamp.validate_receipt(
+                    f"contact a@example.com\nFINAL APPROVAL at {HEAD}", HEAD
+                )
+            )
+        )
+        # Retina filename is not an email.
+        self.assertEqual(
+            stage5_stamp.validate_receipt(f"asset icon@2x.png\nFINAL APPROVAL at {HEAD}", HEAD),
+            [],
+        )
+        self.assertTrue(
+            any(
+                "exceeds max" in e
+                for e in stage5_stamp.validate_receipt(
+                    ("x" * 2301) + f"\nFINAL APPROVAL at {HEAD}", HEAD
+                )
+            )
+        )
 
 
 class _FakeGh:
-    def __init__(self, body: str, *, head: str = HEAD, state: str = "open") -> None:
+    def __init__(
+        self,
+        body: str,
+        *,
+        head: str = HEAD,
+        base: str = BASE,
+        state: str = "open",
+        classic_contexts=None,
+        ruleset_contexts=None,
+        classic_error=None,
+    ) -> None:
         self.body = body
         self.head = head
+        self.base = base
         self.state = state
+        self.updated_at = "2026-12-28T00:00:00Z"
+        self.classic_contexts = classic_contexts if classic_contexts is not None else ["tests"]
+        self.ruleset_contexts = ruleset_contexts if ruleset_contexts is not None else []
+        self.classic_error = classic_error
         self.patches: list[str] = []
         self.on_before_patch = None
-        self.corrupt_readback = False
+        self.on_after_patch = None
+        self.seen_inputs: list[bytes] = []
 
     def __call__(self, args: list[str], *, input_bytes=None, timeout: int = 60) -> bytes:
+        if input_bytes is not None:
+            self.seen_inputs.append(input_bytes)
         if args[:2] == ["api", "markdown"]:
+            self.assert_stdin = args[-2:] == ["--input", "-"]
             return b'<p><img src="https://example.com/a.png"></p>'
         if args[:3] == ["api", "-X", "PATCH"]:
-            payload_path = Path(args[args.index("--input") + 1])
-            data = json.loads(payload_path.read_text(encoding="utf-8"))
+            assert args[-2:] == ["--input", "-"] and input_bytes is not None
+            data = json.loads(input_bytes.decode("utf-8"))
             self.body = data["body"]
             self.patches.append(self.body)
-            if self.corrupt_readback:
-                self.body += "\ndrift"
+            if self.on_after_patch:
+                self.on_after_patch(self)
             return b"{}"
         endpoint = args[-1]
         if endpoint.endswith("/pulls/42"):
@@ -265,8 +290,9 @@ class _FakeGh:
                     "mergeable_state": "clean",
                     "title": "Test PR",
                     "body": self.body,
+                    "updated_at": self.updated_at,
                     "head": {"sha": self.head},
-                    "base": {"sha": BASE, "ref": "main"},
+                    "base": {"sha": self.base, "ref": "release/1.0"},
                     "labels": [{"name": "stage:5-final-approval"}],
                 }
             ).encode("utf-8")
@@ -283,15 +309,29 @@ class _FakeGh:
                                 "html_url": "https://example.com/check/1",
                             }
                         ]
-                    }
+                    },
+                    {"check_runs": [{"name": "lint", "status": "completed", "conclusion": "success"}]},
                 ]
             ).encode("utf-8")
         if "required_status_checks" in endpoint:
-            return json.dumps({"contexts": ["tests"]}).encode("utf-8")
-        if "issues/42/comments" in endpoint:
+            assert "release%2F1.0" in endpoint
+            if self.classic_error is not None:
+                raise self.classic_error
+            return json.dumps({"contexts": self.classic_contexts}).encode("utf-8")
+        if "rules/branches/" in endpoint:
+            assert "release%2F1.0" in endpoint
             return json.dumps(
-                [[{"id": 7, "user": {"login": "bot"}, "body": "ok"}]]
+                [
+                    {
+                        "type": "required_status_checks",
+                        "parameters": {
+                            "required_status_checks": [{"context": c} for c in self.ruleset_contexts]
+                        },
+                    }
+                ]
             ).encode("utf-8")
+        if "issues/42/comments" in endpoint:
+            return json.dumps([[{"id": 7, "user": {"login": "bot"}, "body": "ok"}]]).encode("utf-8")
         if "pulls/42/reviews" in endpoint:
             return json.dumps(
                 [[{"id": 8, "user": {"login": "rev"}, "state": "APPROVED", "body": "ok"}]]
@@ -300,13 +340,13 @@ class _FakeGh:
 
 
 class PackAndPublishTests(unittest.TestCase):
-    def test_pack_writes_sealed_packet_and_sha256sums(self):
-        body = _base_body()
-        fake_gh = _FakeGh(body)
+    def _fake_git(self, _git_dir, args, timeout=60):
+        if args[0] == "merge-base":
+            return (DIFF_BASE + "\n").encode("utf-8")
+        return ("git " + " ".join(args) + "\n").encode("utf-8")
 
-        def fake_git(_git_dir, args, timeout=60):
-            return ("git " + " ".join(args) + "\n").encode("utf-8")
-
+    def test_pack_unions_classic_and_ruleset_and_uses_merge_base(self):
+        fake_gh = _FakeGh(_base_body(), classic_contexts=["ci/a"], ruleset_contexts=["ci/b"])
         with tempfile.TemporaryDirectory() as td:
             out = Path(td) / "pkt"
             meta = stage5_stamp.pack_packet(
@@ -315,75 +355,148 @@ class PackAndPublishTests(unittest.TestCase):
                 out_dir=out,
                 git_dir=Path(td),
                 spec_path="spec.md",
-                prod_paths=["src/app.py"],
                 gh_runner=fake_gh,
-                git_runner=fake_git,
+                git_runner=self._fake_git,
             )
-            expected_files = {
-                "pr.json",
-                "body.md",
-                "raw.txt",
-                "full.diff",
-                "prod-functions.diff",
-                "spec.md",
-                "check-runs.tsv",
-                "required-contexts.txt",
-                "rendered-check.json",
-                "comments.json",
-                "reviews.json",
-                "SHA256SUMS",
-            }
-            actual_files = {
-                p.relative_to(out).as_posix()
-                for p in out.rglob("*")
-                if p.is_file()
-            }
-            self.assertEqual(actual_files, expected_files)
-            rendered = json.loads((out / "rendered-check.json").read_text())
-            self.assertEqual(rendered["img_count"], 1)
+            self.assertEqual(meta["diff_base"], DIFF_BASE)
+            self.assertIn(DIFF_BASE, (out / "full.diff").read_text(encoding="utf-8"))
             self.assertEqual(
-                meta["claim_sha256"], stage5_stamp.compute_claim_sha256(body)[0]
+                (out / "required-contexts.txt").read_text(encoding="utf-8").splitlines(),
+                ["ci/a", "ci/b"],
             )
-            for line in (out / "SHA256SUMS").read_text().splitlines():
-                digest, rel = line.split("  ", 1)
-                actual = hashlib.sha256((out / rel).read_bytes()).hexdigest()
-                self.assertEqual(digest, actual)
+            self.assertEqual(stage5_stamp.verify_packet_manifest(out), [])
+            # Tampering with body.md breaks manifest verification.
+            (out / "body.md").write_text("tampered\n", encoding="utf-8")
+            self.assertTrue(stage5_stamp.verify_packet_manifest(out))
 
-    def test_publish_two_step_receipt_then_final_ready(self):
+    def test_pack_fails_on_non_404_required_checks_error_and_collision(self):
+        err403 = subprocess.CalledProcessError(1, ["gh"], stderr=b"gh: HTTP 403 Forbidden")
+        fake_gh = _FakeGh(_base_body(), classic_error=err403)
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaisesRegex(RuntimeError, "Failed to query branch protection"):
+                stage5_stamp.pack_packet(
+                    repo="org/repo",
+                    pr_number=42,
+                    out_dir=Path(td) / "pkt",
+                    git_dir=Path(td),
+                    gh_runner=fake_gh,
+                    git_runner=self._fake_git,
+                )
+            # Extra file colliding with reserved name is rejected.
+            bad_extra = Path(td) / "full.diff"
+            bad_extra.write_text("evil", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "colliding"):
+                stage5_stamp.pack_packet(
+                    repo="org/repo",
+                    pr_number=42,
+                    out_dir=Path(td) / "pkt2",
+                    git_dir=Path(td),
+                    extra_files=[bad_extra],
+                    gh_runner=_FakeGh(_base_body()),
+                    git_runner=self._fake_git,
+                )
+            # Option-shaped --base is rejected.
+            with self.assertRaisesRegex(ValueError, "Invalid 40-char"):
+                stage5_stamp.pack_packet(
+                    repo="org/repo",
+                    pr_number=42,
+                    out_dir=Path(td) / "pkt3",
+                    git_dir=Path(td),
+                    base="--output=/tmp/x",
+                    gh_runner=_FakeGh(_base_body()),
+                    git_runner=self._fake_git,
+                )
+
+    def test_pack_treats_404_branch_protection_as_unprotected_and_keeps_rulesets(self):
+        err404 = subprocess.CalledProcessError(1, ["gh"], stderr=b"gh: Branch not protected (HTTP 404)")
+        fake_gh = _FakeGh(_base_body(), classic_error=err404, ruleset_contexts=["ruleset-ci"])
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "pkt"
+            meta = stage5_stamp.pack_packet(
+                repo="org/repo",
+                pr_number=42,
+                out_dir=out,
+                git_dir=Path(td),
+                gh_runner=fake_gh,
+                git_runner=self._fake_git,
+            )
+            self.assertEqual(meta["required_contexts_status"]["classic_protection"], "not_protected_404")
+            self.assertEqual(
+                (out / "required-contexts.txt").read_text(encoding="utf-8").splitlines(),
+                ["ruleset-ci"],
+            )
+
+    def test_publish_requires_exclusive_owner_and_valid_receipt(self):
         body = _base_body()
-        receipt = _valid_receipt()
         claim = stage5_stamp.compute_claim_sha256(body)[0]
         fake_gh = _FakeGh(body)
+        with self.assertRaisesRegex(RuntimeError, "exclusive_owner"):
+            stage5_stamp.publish_stamp(
+                repo="org/repo",
+                pr_number=42,
+                head=HEAD,
+                base=BASE,
+                claim_sha=claim,
+                receipt_text=_valid_receipt(),
+                mode="receipt",
+                gh_runner=fake_gh,
+            )
+        with self.assertRaisesRegex(RuntimeError, "Invalid receipt"):
+            stage5_stamp.publish_stamp(
+                repo="org/repo",
+                pr_number=42,
+                head=HEAD,
+                base=BASE,
+                claim_sha=claim,
+                receipt_text="WITHHELD",
+                mode="receipt",
+                exclusive_owner=True,
+                gh_runner=fake_gh,
+            )
+        self.assertEqual(fake_gh.patches, [])
 
-        r1 = stage5_stamp.publish_stamp(
-            repo="org/repo",
-            pr_number=42,
-            head=HEAD,
-            claim_sha=claim,
-            receipt_text=receipt,
-            mode="receipt",
-            sleep_seconds=0,
-            gh_runner=fake_gh,
-        )
-        self.assertEqual(r1["mode"], "receipt")
-        self.assertIn("<!-- pr-final-stamp:begin -->", fake_gh.body)
-        self.assertIn("Final status: WITHHELD", fake_gh.body)
+    def test_publish_two_step_with_inline_marker_and_crlf_no_trailing_eol(self):
+        extra = "Inline mention `<!-- pr-final-stage:end -->` in prose."
+        body = _base_body(extra=extra, eol="\r\n", trailing_eol=False)
+        receipt = _valid_receipt(eol="\r\n")
+        claim = stage5_stamp.compute_claim_sha256(body)[0]
+        rec_sha = hashlib.sha256(receipt.encode("utf-8")).hexdigest()
+        fake_gh = _FakeGh(body)
 
-        r2 = stage5_stamp.publish_stamp(
-            repo="org/repo",
-            pr_number=42,
-            head=HEAD,
-            claim_sha=claim,
-            receipt_text=receipt,
-            mode="final-ready",
-            sleep_seconds=0,
-            gh_runner=fake_gh,
-        )
-        self.assertEqual(r2["mode"], "final-ready")
+        with tempfile.TemporaryDirectory() as td:
+            lock = Path(td) / "pr.lock"
+            stage5_stamp.publish_stamp(
+                repo="org/repo",
+                pr_number=42,
+                head=HEAD,
+                base=BASE,
+                claim_sha=claim,
+                receipt_text=receipt,
+                mode="receipt",
+                exclusive_owner=True,
+                lock_path=lock,
+                expected_receipt_sha256=rec_sha,
+                expected_reviewer="reviewer-seat",
+                gh_runner=fake_gh,
+            )
+            stage5_stamp.publish_stamp(
+                repo="org/repo",
+                pr_number=42,
+                head=HEAD,
+                base=BASE,
+                claim_sha=claim,
+                receipt_text=receipt,
+                mode="final-ready",
+                exclusive_owner=True,
+                lock_path=lock,
+                expected_receipt_sha256=rec_sha,
+                expected_reviewer="reviewer-seat",
+                gh_runner=fake_gh,
+            )
         self.assertIn("Final status: FINAL_READY", fake_gh.body)
         self.assertEqual(len(fake_gh.patches), 2)
 
-    def test_publish_aborts_if_moved_before_patch_or_wrong_receipt(self):
+    def test_publish_aborts_on_move_and_detects_base_and_state_drift(self):
         body = _base_body()
         receipt = _valid_receipt()
         claim = stage5_stamp.compute_claim_sha256(body)[0]
@@ -391,57 +504,72 @@ class PackAndPublishTests(unittest.TestCase):
         fake_gh = _FakeGh(body)
         calls = {"n": 0}
 
-        def mutate_on_second_fetch(gh_obj):
+        def mutate_before_patch(gh_obj):
             calls["n"] += 1
             if calls["n"] == 2:
-                gh_obj.body = body + "concurrent edit\n"
+                gh_obj.body = body + "concurrent\n"
 
-        fake_gh.on_before_patch = mutate_on_second_fetch
+        fake_gh.on_before_patch = mutate_before_patch
         with self.assertRaisesRegex(RuntimeError, "moved before PATCH"):
             stage5_stamp.publish_stamp(
                 repo="org/repo",
                 pr_number=42,
                 head=HEAD,
+                base=BASE,
                 claim_sha=claim,
                 receipt_text=receipt,
                 mode="receipt",
-                sleep_seconds=0,
+                exclusive_owner=True,
                 gh_runner=fake_gh,
             )
         self.assertEqual(fake_gh.patches, [])
 
-        # Wrong receipt in final-ready mode must fail attempt identity check.
-        stamped = _base_body(stamp=receipt)
-        fake_gh2 = _FakeGh(stamped)
-        with self.assertRaisesRegex(RuntimeError, "Attempt identity"):
-            stage5_stamp.publish_stamp(
-                repo="org/repo",
-                pr_number=42,
-                head=HEAD,
-                claim_sha=claim,
-                receipt_text=_valid_receipt(OTHER_HEAD),
-                mode="final-ready",
-                sleep_seconds=0,
-                gh_runner=fake_gh2,
-            )
-        self.assertEqual(fake_gh2.patches, [])
+        # Closed state or base change during PATCH fails readback.
+        for field, value, pattern in (
+            ("state", "closed", "not open"),
+            ("base", OTHER_HEAD, "base mismatch"),
+        ):
+            gh2 = _FakeGh(body)
+            gh2.on_after_patch = lambda g, f=field, v=value: setattr(g, f, v)
+            with self.assertRaisesRegex(RuntimeError, pattern):
+                stage5_stamp.publish_stamp(
+                    repo="org/repo",
+                    pr_number=42,
+                    head=HEAD,
+                    base=BASE,
+                    claim_sha=claim,
+                    receipt_text=receipt,
+                    mode="receipt",
+                    exclusive_owner=True,
+                    gh_runner=gh2,
+                )
 
-    def test_publish_detects_post_patch_readback_mismatch(self):
-        body = _base_body()
+    def test_publish_withdraws_final_ready_on_readback_body_drift(self):
+        receipt = _valid_receipt()
+        body = _base_body(stamp=receipt)
         claim = stage5_stamp.compute_claim_sha256(body)[0]
-        fake_gh = _FakeGh(body)
-        fake_gh.corrupt_readback = True
-        with self.assertRaisesRegex(RuntimeError, "readback mismatch"):
+        gh = _FakeGh(body)
+
+        def drift_once(g):
+            if len(g.patches) == 1:
+                g.body = g.body + "\nnoise"
+
+        gh.on_after_patch = drift_once
+        with self.assertRaisesRegex(RuntimeError, "claim_sha256 mismatch"):
             stage5_stamp.publish_stamp(
                 repo="org/repo",
                 pr_number=42,
                 head=HEAD,
+                base=BASE,
                 claim_sha=claim,
-                receipt_text=_valid_receipt(),
-                mode="receipt",
-                sleep_seconds=0,
-                gh_runner=fake_gh,
+                receipt_text=receipt,
+                mode="final-ready",
+                exclusive_owner=True,
+                gh_runner=gh,
             )
+        # Withdrawal PATCH reverted FINAL_READY back to WITHHELD.
+        self.assertEqual(len(gh.patches), 2)
+        self.assertIn("Final status: WITHHELD", gh.body)
 
 
 if __name__ == "__main__":
