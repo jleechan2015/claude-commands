@@ -14,7 +14,9 @@ Use whenever the user asks for visual review or has multiple decisions to answer
    - **Light:** `--bg: #f7f5f0`, `--card: #ffffff`, `--input: #faf9f6`, `--line: #d1d9e0`, `--ink: #1f2328`, `--muted: #4d5661`, `--accent: #8a5a10`
    - Use readable base typography (`16px / 1.55`) and distinct checked-option borders/fills.
 3. **Header summary** listing already-locked decisions separately from open questions (don't re-ask settled items).
-4. **Every open question card (`<section class="q" data-qid="..." data-title="...">`) includes:**
+4. **Assume zero prior context on every card:** Write as if the reader has zero memory of the chat, branch, or codebase history. Explain in plain English: (a) what feature or bug is involved, (b) what happened so far, (c) why a decision is needed *now*, and (d) the concrete outcome/consequence of each option. Gloss any internal shorthand inline (`ER`, `ZFC`, `hold:operator`, PR/bead IDs).
+5. **PR cards require visible Prod vs Non-Prod LOC + collapsed-by-default `/pr-summary`:** Whenever a card references a PR, show a compact always-visible LOC delta badge (`Prod +A/−D · Non-prod +X/−Y · Total`) directly under the card header, plus a native HTML `<details class="pr-summary"><summary>Expand full /pr-summary</summary>...</details>` (**never** set `open` by default) containing the `/pr-summary` sections (provenance/branch/head, *Why It Is Needed*, *How It Works*, *ZFC Audit* when applicable, *What to Review as a Human*).
+6. **Every open question card (`<section class="q" data-qid="..." data-title="...">`) includes:**
    - Clear title, short plain-English "where you see it" context, and **inline visuals** (`<img>` / `<video controls preload="metadata">`) when the decision involves UI, art, motion, or layouts.
    - **Links to full raw evidence / GitHub file / unlisted Gist URL** whenever deeper context or source proof exists.
    - **Radio buttons** (`input[type="radio"]`) with one recommended option clearly marked.
@@ -23,13 +25,13 @@ Use whenever the user asks for visual review or has multiple decisions to answer
      - Images render as removable inline thumbnails (click to zoom, `×` to delete), compressed via `<canvas>` (max `1280px`) before storing in `localStorage`.
      - Videos render as removable inline `<video controls preload="metadata">` previews (do not blow `localStorage` with multi-MB video blobs — keep them in memory for `Auto-save to Disk File…` / `Download JSON`, warn cleanly if too large for `localStorage`, and save text + filenames in `localStorage` and the URL hash).
      - List `[Attached media: foo.png, clip.mp4]` in `Copy Answers as Markdown`, and surface a clear warning on `QuotaExceededError`.
-5. **3-layer auto-save on every click, keystroke, and media attach/remove (debounced ~150 ms + `beforeunload`):**
+7. **3-layer auto-save on every click, keystroke, and media attach/remove (debounced ~150 ms + `beforeunload`):**
    - **Layer 1 (`localStorage`):** saves immediately under a unique per-file key with a live timestamped status (`Auto-saved · HH:MM:SS`).
    - **Layer 2 (URL hash `#a=<base64-json>` via `history.replaceState`):** keeps text answers (and attached media filenames, never raw base64 blobs) attached to the URL when copied or bookmarked (skip if >30 KB).
    - **Layer 3 (Direct disk file via `window.showSaveFilePicker`):** `Auto-save to Disk File…` button lets the user pick a `.json` file once so every edit (including attached images/video data URLs or metadata) writes straight to disk for agents to read directly (graceful message if browser lacks the API).
    - Restores from `localStorage` first (keeps attachments when present), falling back to URL hash for text.
-6. **Fixed bottom action bar:** `Copy Answers as Markdown` (formats crisp `- **<Title>:** <pick> — *<custom>* [Attached media: ...]` bullets), `Auto-save to Disk File…`, `Download JSON`, `Reset`, and live save status.
-7. **Delivery:** Open the new file in a new background cmux browser tab when in cmux (`cmux browser open "file://..." --workspace <ws> --window <win> --focus false`), verify `document.title`, default `data-theme="dark"`, theme toggle, every `<img>` (`complete && naturalWidth > 0`) and `<video>`, one text box/drop zone directly under every media item, and synthetic `DragEvent("drop")` tests for both `image/*` and `video/*` via `eval`, then share the absolute `file://` path in chat. Never steal focus or reload the user's previous tab.
+8. **Fixed bottom action bar:** `Copy Answers as Markdown` (formats crisp `- **<Title>:** <pick> — *<custom>* [Attached media: ...]` bullets), `Auto-save to Disk File…`, `Download JSON`, `Reset`, and live save status.
+9. **Delivery:** Open the new file in a new background cmux browser tab when in cmux (`cmux browser open "file://..." --workspace <ws> --window <win> --focus false`), verify `document.title`, default `data-theme="dark"`, theme toggle, every `<img>` (`complete && naturalWidth > 0`) and `<video>`, one text box/drop zone directly under every media item, and synthetic `DragEvent("drop")` tests for both `image/*` and `video/*` via `eval`, then share the absolute `file://` path in chat. Never steal focus or reload the user's previous tab.
 
 ## Phone-Friendly Delivery (Tailscale Serve, Optional)
 - Make sheets phone-ready (`viewport-fit=cover`, `>=44px` tap targets, `16px` textarea font to avoid iOS zoom, `env(safe-area-inset-bottom)` on the bottom bar).
