@@ -31,6 +31,11 @@ Use whenever the user asks for visual review or has multiple decisions to answer
 6. **Fixed bottom action bar:** `Copy Answers as Markdown` (formats crisp `- **<Title>:** <pick> — *<custom>* [Attached media: ...]` bullets), `Auto-save to Disk File…`, `Download JSON`, `Reset`, and live save status.
 7. **Delivery:** Open the new file in a new background cmux browser tab when in cmux (`cmux browser open "file://..." --workspace <ws> --window <win> --focus false`), verify `document.title`, default `data-theme="dark"`, theme toggle, every `<img>` (`complete && naturalWidth > 0`) and `<video>`, one text box/drop zone directly under every media item, and synthetic `DragEvent("drop")` tests for both `image/*` and `video/*` via `eval`, then share the absolute `file://` path in chat. Never steal focus or reload the user's previous tab.
 
+## Phone-Friendly Delivery (Tailscale Serve, Optional)
+- Make sheets phone-ready (`viewport-fit=cover`, `>=44px` tap targets, `16px` textarea font to avoid iOS zoom, `env(safe-area-inset-bottom)` on the bottom bar).
+- When the user wants a clickable phone link instead of local desktop HTML, serve the sheet folder on a free localhost port with `decision-serve.py` (`GET /<file>`, `GET /health`, `POST /save` writing `<sheet>-<UTC>.json` + `latest.json` inside `<sheet-dir>/answers/`, path-traversal blocked) and expose it **tailnet-only** via `tailscale serve --bg --https=<port> http://127.0.0.1:<port>` (never Funnel).
+- Wire a `Save & Send Back` button to `POST /save` (fallback to `Copy Answers as Markdown`), verify both `curl` and browser `POST /save` end-to-end, and relay the link via `/instinct` when requested.
+
 ## Reading Answers Back
 - Accept pasted Markdown from `Copy Answers as Markdown`, downloaded JSON, or the linked disk JSON file directly (inspect any attached `media[]` / `images[]` entries when present).
 - Record each confirmed decision in its owning brief/bead before steering lanes.
