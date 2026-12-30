@@ -7,7 +7,7 @@ description: Prove model-dependent behavior with a real server, real services, a
 
 **Purpose**: The authoritative layer for proving behavior that depends on the **LLM's
 judgment**. Where `/end2end-testing` (Layer 2) deliberately *fakes* external APIs for speed and
-determinism, `/llm-testing` (Layers 3–5) does the opposite: **real LLM, real services, zero
+determinism, `/llm-testing` (Layers 3 and 4) does the opposite: **real LLM, real services, zero
 mocks**, on a real server (local or remote preview). Use it when the active repository requires real-model evidence for the changed
 behavior; do not extend one project's changed-path requirements to every repository.
 
@@ -148,11 +148,11 @@ Print the full absolute evidence path and record the actual command and target.
 
 - **`/end2end-testing`** — Layer 2, **faked** externals, deterministic, fast. Use first to iterate
   logic cheaply.
-- **`/llm-testing`** — Layers 3 & 5, **real** LLM + services, zero mocks. Use to PROVE behavior.
+- **`/llm-testing`** — Layers 3 and 4, **real** LLM + services, zero mocks. Use to PROVE behavior.
 - **`/4layer`** — the repro ladder (unit → end2end → **llm-testing (MCP)** → **llm-testing
   (browser)**); climb only as needed.
 - **`/testing-layers`** — the decision guide for picking a layer; `/llm-testing` is the canonical
-  Layer 3/5 entry point.
+  entry point for layers 3 and 4 with a real model.
 - **`/es`** — the evidence-standards gate; `/llm-testing` is how you generate evidence that passes
   it.
 

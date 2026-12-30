@@ -14,9 +14,11 @@
   ],
   "profiles": {
     "highlights": {
-      "description": "The six highlighted skills: superpowers-quick, advice, redgreen, 4layer, evidence-review, harness-engineering",
+      "description": "Highlighted skills: superpowers-quick, superpowers-extended, se, advice, redgreen, 4layer, evidence-review, harness-engineering",
       "skills": [
         "superpowers-quick",
+        "superpowers-extended",
+        "se",
         "advice",
         "redgreen",
         "4layer",
@@ -25,7 +27,7 @@
       ]
     },
     "highlights-prw": {
-      "description": "The six highlighted skills plus the PR workflow set",
+      "description": "The highlighted skills plus the PR workflow set",
       "include": [
         "highlights",
         "prw"

@@ -47,9 +47,9 @@ leave a partial operation, and interrupted receipt writes can be incomplete. Pre
 the numbered preimages and inspect the receipt before any recovery or retry. There is
 no automatic rollback or cross-filesystem rename fallback.
 
-The existing `/4layer` command remains unchanged. Review and install the thin
-`.claude/commands/four-layer.md` separately, preserving any previous command. Both read
-the same live 4layer definition; the included skill alias also dispatches to 4layer.
+The extended `4layer` and `four-layer` commands both dispatch to the canonical
+skill. Review and install command updates separately from the skill package.
+Preserve existing local commands before replacing them.
 
 For Ubuntu, use its existing authorized SSH route and normal host verification.
 Inspect and reconcile its own live canonical preimages, then generate its own plan.
@@ -71,8 +71,7 @@ A canonical source edit has its own separately reviewed preimage and undo operat
 ## Four-layer semantic mapping
 
 Baseline repository: `62366cabd34d6c9ba2e889d7ffd7ff06f1b44524`.
-Current canonical 4layer source SHA256:
-`c3e776835be050c792cacd263e013d6f23c12ef7f1570b8da6c7f8a9503f7301`.
+See [the shared manifest](shared-skills.json) for the current 4layer source digest.
 Previous portable adapter SHA256:
 `d4d68696d150959456b4f460b4ca0cb161f382d0b5742707570c576f74e7bab7`.
 

@@ -59,6 +59,18 @@ Bind the stamp to the repo and PR, full base and head, effective diff digest,
 applicable governing route and complete counted source, specialist, visual,
 evidence and CI gate snapshot, goal/spec digest, claim-bearing PR-body digest,
 evidence/media identities and hashes, and the external-lane ledger if used.
+Before invoking the first cold closing review, complete one pre-closing
+publication check across all applicable presentation and metadata fields:
+evidence index fields (stage, disposition, candidate head/base, tested/reviewed
+SHAs, timestamps, hashes, and limitations), reviewer and evidence provenance,
+inline media embedding and route-required dimensions (such as desktop
+`1440x900` captures and width `450` inline embeds where applicable under
+the route or repository policy), and visual-seat table headers and rows. If a
+closing review returns `WITHHELD` solely for same-SHA presentation, index, or
+media-embedding defects, batch every reported presentation fix into one body
+update before requesting a single cold re-check rather than fixing one format
+item per round.
+
 Freeze substantive PR-body prose, non-closing obligation records and evidence
 before review. The frozen ledger must link the candidate's authoritative
 [closeout task record](review-records.md#final-closeout-record), which tracks
@@ -74,6 +86,21 @@ their marker lines, when present:
 - The generated final-stage status between `<!-- pr-final-stage:begin -->` and
   `<!-- pr-final-stage:end -->`. The block contains only one line,
   `Final status: WITHHELD` or `Final status: FINAL_READY`. Reject other content.
+- The closing-review gist link between
+  `<!-- pr-closing-review-gist:begin -->` and `<!-- pr-closing-review-gist:end -->`.
+  The block contains only one line: the unlisted gist URL holding the full
+  sanitized closing review, followed by the pinned gist revision, the reviewed
+  head SHA, the original closing receipt SHA256, the SHA256 of the published
+  sanitized text, and the reviewer attribution. Keep two identities: verify the
+  original receipt SHA256 and attribution privately against the reviewer-channel
+  receipt, and verify the published sanitized bytes against their own recorded
+  SHA256 at the pinned gist revision. When sanitization redacts anything, keep an
+  authorized redaction record that maps the sanitized text to the original receipt
+  and confirms every finding, verdict, and SHA binding is preserved. When nothing
+  is redacted, the sanitized bytes equal the original receipt. Add or update the
+  block only through the guarded write and readback paths in this section. Extra
+  text, a mismatched hash, or missing attribution invalidates the projection. If
+  a faithful sanitized publication is impossible, record `PUBLICATION BLOCKED`.
 
 Markers must each occupy a whole line. Duplicate, nested or unmatched markers
 invalidate the projection. Title and labels are separate from body bytes.

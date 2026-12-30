@@ -39,7 +39,7 @@ See the full authoritative skill at: `~/.claude/skills/llm-testing/SKILL.md`
 
 ## Quick Directory Map
 - **MCP API (Layer 3)**: `testing_mcp/` — follow `testing_mcp/CLAUDE.md` for its direct `python3` runner and explicit `PYTHONPATH`.
-- **Browser/UI (Layer 5)**: `testing_ui/` — follow `testing_ui/CLAUDE.md` for the real application, services, account, and runner.
+- **Browser/UI (Layer 4)**: `testing_ui/` — follow `testing_ui/CLAUDE.md` for the real application, services, account, and runner.
 
 ## Real-Service Acceptance Contract
 
@@ -54,6 +54,6 @@ unit checks remain valid outside those real-service acceptance directories.
 
 ## Relationship
 - `/end2end-testing` = Layer 2, faked externals (iterate cheap).
-- `/llm-testing` = Layers 3 & 5, real LLM + services (prove it).
+- `/llm-testing` = Layers 3 and 4, real LLM + services (prove it).
 - `/4layer` ladder uses `/llm-testing` for Layers 3–4. `/testing-layers` is the decision guide.
 - `/es` is the evidence gate; `/llm-testing` generates the evidence that passes it.

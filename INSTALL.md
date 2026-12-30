@@ -23,8 +23,8 @@ The machine, account, and cloud variables that plugin skills read are listed in
 [docs/portability-env-vars.md](docs/portability-env-vars.md).
 
 The default is now a curated profile, not the full library. With no flag the
-installer copies the `highlights` profile: the six highlighted skills
-(`superpowers-quick`, `advice`, `redgreen`, `4layer`, `evidence-review`,
+installer copies the `highlights` profile: the highlighted skills
+(`superpowers-quick`, `superpowers-extended`, `se`, `advice`, `redgreen`, `4layer`, `evidence-review`,
 `harness-engineering`), plus the in-repo skills they link to
 (`../X/SKILL.md`, `~/.claude/skills/X/`, `$CLAUDE_HOME/skills/X/`), the
 command aliases for the named skills together with any non-Markdown helper
@@ -38,7 +38,7 @@ linked dependencies.
 
 | Option | Named set (plus linked dependencies) |
 | --- | --- |
-| *(none)* or `--profile highlights` | the six highlighted skills |
+| *(none)* or `--profile highlights` | the highlighted skills |
 | `--profile highlights-prw` | `highlights` plus `prw` |
 | `--profile prw` | 12 PR workflow skills plus `/es`, `/er`, `/green`, `/cs` |
 | `--profile web` | `advice`, `web-advice`, `browser-control`, `aside-browser-default`, `browser-testing` |
