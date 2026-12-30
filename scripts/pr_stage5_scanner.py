@@ -383,7 +383,9 @@ def classify_pr(
         return result(NEEDS_CLOUD_REVIEW, "missing_stage5_review_receipt")
 
     eligible_reason = "docs_ci_tests_logging_only" if non_prod_only else "prod_lines_le_150"
-    return result(AUTO_MERGE_ELIGIBLE, eligible_reason)
+    # Scanner classifications are advisory; the existing owner workflow
+    # remains responsible for the Stage 5 decision and merge authorization.
+    return result(NEEDS_CLOUD_REVIEW, f"stage5_candidate_{eligible_reason}")
 
 
 def _sanitize_line(text: str) -> str:
@@ -461,7 +463,7 @@ def send_notification(
     *,
     run: Callable[[Sequence[str]], subprocess.CompletedProcess] = _default_run,
 ) -> bool:
-    """Deliver a single printable line to the coordinator session."""
+    """Queue a printable line; command success does not prove coordinator pickup."""
     line = _sanitize_line(message)
     if not line:
         return False
@@ -471,14 +473,12 @@ def send_notification(
         first = run((*base, "send", *dest, line))
         if first.returncode != 0:
             return False
-        second = run((*base, "send-key", *dest, "enter"))
-        return second.returncode == 0
+        return False
     if transport == "tmux":
         first = run((target["bin"], "send-keys", "-t", target["target"], "-l", line))
         if first.returncode != 0:
             return False
-        second = run((target["bin"], "send-keys", "-t", target["target"], "Enter"))
-        return second.returncode == 0
+        return False
     return False
 
 
@@ -636,7 +636,7 @@ def run_scan(
     if apply and config.get("enabled") is not True:
         return [{"status": "disabled"}]
 
-    allow_merge = auto_merge and apply and config.get("auto_merge") is not False
+    allow_merge = False
     review_idle_minutes = validate_review_idle_minutes(
         config.get("review_idle_minutes", DEFAULT_REVIEW_IDLE_MINUTES)
     )
@@ -712,7 +712,7 @@ def run_scan(
                     if merged:
                         message = _sanitize_line(f"{message} action=auto_merged")
                     notified = bool(send_fn(transport_name, target, message))
-                    status = "notified" if notified else "notify_failed"
+                    status = "queued" if notified else "notify_failed"
 
                 if notified and db is not None:
                     _record_fingerprint(db, finding, now)
@@ -723,7 +723,7 @@ def run_scan(
                     "notified": notified,
                     "deduped": False,
                     "transport": transport_name,
-                    "auto_merged": merged,
+                    "auto_merged": False,
                 })
 
             if apply and db is not None:

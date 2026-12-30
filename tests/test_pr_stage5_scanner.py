@@ -160,8 +160,8 @@ class ClassificationTest(unittest.TestCase):
             ],
         )
         finding = scanner.classify_pr("jleechanorg/demo", node)
-        self.assertEqual(finding["classification"], scanner.AUTO_MERGE_ELIGIBLE)
-        self.assertEqual(finding["reason"], "docs_ci_tests_logging_only")
+        self.assertEqual(finding["classification"], scanner.NEEDS_CLOUD_REVIEW)
+        self.assertEqual(finding["reason"], "stage5_candidate_docs_ci_tests_logging_only")
         self.assertEqual(finding["prod_lines"], 0)
         self.assertTrue(finding["non_prod_only"])
 
@@ -172,8 +172,8 @@ class ClassificationTest(unittest.TestCase):
             files=[{"path": "src/service.py", "additions": 100, "deletions": 50}],
         )
         finding = scanner.classify_pr("jleechanorg/demo", node)
-        self.assertEqual(finding["classification"], scanner.AUTO_MERGE_ELIGIBLE)
-        self.assertEqual(finding["reason"], "prod_lines_le_150")
+        self.assertEqual(finding["classification"], scanner.NEEDS_CLOUD_REVIEW)
+        self.assertEqual(finding["reason"], "stage5_candidate_prod_lines_le_150")
         self.assertEqual(finding["prod_lines"], 150)
 
     def test_needs_human_over_150_prod_lines(self):
@@ -213,7 +213,7 @@ class ClassificationTest(unittest.TestCase):
             labels=("stage:5-final-approval",),
         )
         finding = scanner.classify_pr("jleechanorg/demo", node)
-        self.assertEqual(finding["classification"], scanner.AUTO_MERGE_ELIGIBLE)
+        self.assertEqual(finding["classification"], scanner.NEEDS_CLOUD_REVIEW)
 
     def test_draft_closed_non_clean_and_failing_ci_skipped(self):
         self.assertEqual(
@@ -330,15 +330,12 @@ class TransportAndDedupTest(unittest.TestCase):
             "[stage5-scan] hello\nworld",
             run=recorder,
         )
-        self.assertTrue(ok_cmux)
+        self.assertFalse(ok_cmux)
         self.assertEqual(
             calls[0],
             ("/usr/bin/cmux", "send", "--workspace", "workspace:1", "--surface", "surface:2", "[stage5-scan] hello world"),
         )
-        self.assertEqual(
-            calls[1],
-            ("/usr/bin/cmux", "send-key", "--workspace", "workspace:1", "--surface", "surface:2", "enter"),
-        )
+        self.assertEqual(len(calls), 1)
 
         calls.clear()
         ok_tmux = scanner.send_notification(
@@ -347,9 +344,9 @@ class TransportAndDedupTest(unittest.TestCase):
             "[stage5-scan] linux ping",
             run=recorder,
         )
-        self.assertTrue(ok_tmux)
+        self.assertFalse(ok_tmux)
         self.assertEqual(calls[0], ("/usr/bin/tmux", "send-keys", "-t", "coord:0.0", "-l", "[stage5-scan] linux ping"))
-        self.assertEqual(calls[1], ("/usr/bin/tmux", "send-keys", "-t", "coord:0.0", "Enter"))
+        self.assertEqual(len(calls), 1)
 
     def test_sha256_dedup_suppresses_unchanged_and_fires_on_change(self):
         sent = []
@@ -427,7 +424,7 @@ class TransportAndDedupTest(unittest.TestCase):
         )
         self.assertEqual(len(sent), 2)
         self.assertEqual(third[0]["action"], "notified")
-        self.assertEqual(third[0]["classification"], scanner.AUTO_MERGE_ELIGIBLE)
+        self.assertEqual(third[0]["classification"], scanner.NEEDS_CLOUD_REVIEW)
 
         # New SHA fires again.
         node_v3 = _pr_node(head_sha=NEW_SHA, body=_stage5_body(NEW_SHA), labels=("stage:5-final-approval",))
@@ -527,7 +524,7 @@ class TransportAndDedupTest(unittest.TestCase):
         self.assertEqual(merged, [])
         self.assertFalse((self.state_dir / "stage5_scanner.sqlite3").exists())
 
-    def test_opt_in_auto_merge_behavior(self):
+    def test_scanner_never_merges_even_when_legacy_flag_is_set(self):
         sent, merged = [], []
         eligible = _pr_node(number=1, body=_stage5_body(), labels=("stage:5-final-approval",))
         needs_human = _pr_node(
@@ -577,10 +574,10 @@ class TransportAndDedupTest(unittest.TestCase):
             platform_name="linux",
             which=fake_which,
         )
-        self.assertEqual(merged, [(1, "squash")])
+        self.assertEqual(merged, [])
         by_num = {e["number"]: e for e in events}
-        self.assertTrue(by_num[1]["auto_merged"])
-        self.assertFalse(by_num[2]["auto_merged"])
+        self.assertNotIn("auto_merged", by_num[1])
+        self.assertNotIn("auto_merged", by_num[2])
 
     def test_merge_pr_uses_match_head_commit(self):
         captured = []

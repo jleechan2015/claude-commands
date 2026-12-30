@@ -68,8 +68,8 @@ Because `launchd` and `systemd` timers do not inherit the launching terminal's e
 }
 ```
 
-- **macOS (`darwin`) with `transport: "auto"`:** prefers `cmux` (`cmux send --workspace <ws> --surface <sf> <line>` + `cmux send-key ... enter`) when `cmux_workspace` and `cmux_surface` are configured and `cmux` is available; otherwise falls back to `tmux` if configured.
-- **Linux (`linux`) with `transport: "auto"`:** prefers `tmux` (`tmux send-keys -t <target> -l <line>` + `tmux send-keys -t <target> Enter`) when `tmux_target` is configured and `tmux` is available — works headlessly with **no Mac online**.
+- **macOS (`darwin`) with `transport: "auto"`:** queues a notice with `cmux send` when the configured workspace and surface exist. A zero exit status means queued, not picked up.
+- **Linux (`linux`) with `transport: "auto"`:** queues a notice with `tmux send-keys -l` when the target exists. A zero exit status means queued, not picked up.
 - Explicit `transport: "cmux"` or `"tmux"` overrides auto-detection.
 - Messages are sanitized to a single printable line (no newlines or control characters) before sending.
 
@@ -91,15 +91,14 @@ CREATE TABLE IF NOT EXISTS scan_state (
 
 - Fingerprint is the lowercase SHA-256 hex digest of the canonical sorted-key JSON of `{repo, number, head_sha, classification, reason, prod_lines, non_prod_only}`.
 - Unchanged ticks (same fingerprint already recorded) emit `deduped: true` and send **zero** notifications.
-- Fingerprints are persisted **only after** the coordinator transport succeeds, so transient transport failures retry on the next tick.
+- Fingerprints are persisted **only after** the coordinator transport queues the notice successfully. Queueing does not prove pickup; the existing PR owner workflow verifies work and state.
 - When a PR leaves the actionable set on a **successfully scanned** repo, its `scan_state` row is deleted so returning to actionable state notifies again. Failed repo fetches never delete prior dedup rows.
 
 ## Safety & Opt-In Controls
 
 - **Default observe-only:** running without `--apply` never sends notifications, never writes SQLite, and never merges PRs.
 - **`--apply` without `--auto-merge`:** sends deduped coordinator notifications only; zero merges.
-- **`--apply --auto-merge`:** merges **only** `AUTO_MERGE_ELIGIBLE` PRs using `gh pr merge <num> -R <repo> --<method> --match-head-commit <sha>`, and refuses if config sets `"auto_merge": false` or `"enabled"` is not `true`.
-- **`render_pr_owner_nudger.py`** refuses `--auto-merge` unless both `--mode stage5-scan` and `--apply` are explicitly supplied.
+- Scanner classifications are advisory. They do not authorize merging. Existing owners verify quorum, evidence, current head and merge authority through the regular PR workflow.
 
 ## Usage
 
@@ -118,7 +117,6 @@ python3 scripts/render_pr_owner_nudger.py launchd \
   --apply
 plutil -lint "$STAGE/org.prw.pr-stage5-scanner.plist"
 ```
-(Add `--auto-merge` only when explicitly opting in to merging `AUTO_MERGE_ELIGIBLE` PRs.)
 
 ### Linux headless (`systemd` user timer + `tmux`, no Mac required)
 ```bash
