@@ -389,7 +389,8 @@ def fetch_open_prs(
         cursor = page_info.get("endCursor")
         if not cursor:
             raise ValueError("missing GitHub pagination cursor")
-    return nodes
+    # Updates can move a PR across pages during the scan.
+    return list({pr["number"]: pr for pr in nodes}.values())
 
 
 def configured_repos(config: Dict[str, Any], cli_repos: Optional[Sequence[str]] = None) -> List[str]:
@@ -458,6 +459,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     try:
         config = json.loads(args.config.read_text())
+        if not isinstance(config, dict):
+            raise ValueError("expected a configuration object")
         events = run_scan(config, apply=args.apply, repos_override=args.repos)
         for event in events:
             _emit(event)

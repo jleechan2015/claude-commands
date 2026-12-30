@@ -31,14 +31,16 @@ def main():
     parser.add_argument("--apply", action="store_true", help="enable dispatch in the unit")
     parser.add_argument("--mode", choices=("nudger", "stage5-scan"), default="nudger",
                         help="run PR owner nudger (default) or zero-LLM Stage 5 scanner")
-    parser.add_argument("--name", default=DEFAULT_NAME,
+    parser.add_argument("--name",
                         help="unit/label name, for a second lane with its own config and state")
     args = parser.parse_args()
+    name = args.name
+    if name is None:
+        name = "pr-stage5-scanner" if args.mode == "stage5-scan" else DEFAULT_NAME
     try:
-        label, _ = lane_targets(args.name)
+        label, _ = lane_targets(name)
     except ValueError as exc:
         parser.error(str(exc))
-    name = args.name
 
     config = args.config.expanduser().absolute()
     wrapper = ROOT / "scripts" / "run_pr_owner_nudger.sh"

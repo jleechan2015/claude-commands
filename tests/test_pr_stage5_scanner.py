@@ -278,7 +278,7 @@ class ReportTest(unittest.TestCase):
         def run(args):
             calls.append(args)
             cursor = len(calls) == 1
-            page = {"nodes": [_pr_node(number=len(calls))],
+            page = {"nodes": [_pr_node(number=1), _pr_node(number=len(calls))],
                     "pageInfo": {"hasNextPage": cursor, "endCursor": "next"}}
             data = {"data": {"repository": {"pullRequests": page}}}
             return subprocess.CompletedProcess(args, 0, json.dumps(data))
@@ -318,6 +318,33 @@ class IntegrationTest(unittest.TestCase):
         self.assertEqual(json.loads(out)["status"], "disabled")
         self.assertNotEqual(subprocess.run(cmd+["--auto-merge"], cwd=self.stage,
                                           capture_output=True, timeout=15).returncode, 0)
+
+    def test_non_object_config(self):
+        self.config.write_text("[]")
+        out = subprocess.run([sys.executable, SCRIPTS/"pr_owner_nudger.py", "--stage5-scan",
+                              "--config", self.config], text=True, capture_output=True, timeout=15)
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(json.loads(out.stdout)["status"], "blocked_configuration_or_state")
+
+    def test_default_modes_coexist_in_shared_stage(self):
+        for scheduler in ("launchd", "systemd"):
+            cmd = [sys.executable, SCRIPTS/"render_pr_owner_nudger.py", scheduler,
+                   "--config", self.config, "--output", self.stage]
+            subprocess.run(cmd, check=True, timeout=15)
+            before = {p: p.read_bytes() for p in self.stage.glob("*pr-owner-nudger*")}
+            self.assertTrue(before)
+            subprocess.run(cmd + ["--mode", "stage5-scan"], check=True, timeout=15)
+            for path, raw in before.items():
+                self.assertEqual(path.read_bytes(), raw)
+                self.assertTrue(path.with_name(path.name.replace("pr-owner-nudger", "pr-stage5-scanner")).exists())
+        normal, scan = [plistlib.loads((self.stage / f"org.prw.{name}.plist").read_bytes())
+                        for name in ("pr-owner-nudger", "pr-stage5-scanner")]
+        for field in ("Label", "StandardOutPath", "StandardErrorPath"):
+            self.assertNotEqual(normal[field], scan[field])
+        self.assertIn("--stage5-scan", scan["ProgramArguments"])
+        self.assertNotIn("--stage5-scan", normal["ProgramArguments"])
+        subprocess.run(cmd + ["--mode", "stage5-scan", "--name", "custom-scan"], check=True, timeout=15)
+        self.assertIn("Unit=custom-scan.service", (self.stage/"custom-scan.timer").read_text())
 
     def test_render_stage5_mode_reuses_launchd_and_systemd_templates(self):
         render = ROOT / "scripts/render_pr_owner_nudger.py"

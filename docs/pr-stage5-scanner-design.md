@@ -10,7 +10,7 @@ Use an authenticated GitHub CLI and a JSON configuration containing a `repos` li
 python3 scripts/pr_owner_nudger.py --config "$config" --stage5-scan
 ```
 
-For scheduled reports, render into a staging directory. Use a separate name to avoid replacing the nudger. Choose `launchd` or `systemd` for the target host.
+For scheduled reports, render into a staging directory. The scanner defaults to `pr-stage5-scanner` and the nudger to `pr-owner-nudger`. An explicit `--name` selects the files to replace. Choose `launchd` or `systemd` for the target host.
 
 ```bash
 python3 scripts/render_pr_owner_nudger.py systemd --mode stage5-scan \
