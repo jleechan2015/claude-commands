@@ -5,7 +5,7 @@ Enroll each PR on one owning host. Keep its mode-0600 config at `~/.config/pr-ow
 From the reviewed repository, make a seat package. Transfer the archive through the authorized channel and extract with `tar -xf pr-owner-nudger.tar` in the seat's workspace. Keep the extracted path stable and create the seat's own config.
 
 ```bash
-git archive --output=pr-owner-nudger.tar "$reviewed_sha" scripts/{pr_owner_nudger.py,pr_nudger_intake.py,pr_nudger_routes.py,pr_nudger_discovery.py,pr_nudger_round.py,run_pr_owner_nudger.sh,render_pr_owner_nudger.py} \
+git archive --output=pr-owner-nudger.tar "$reviewed_sha" scripts/{pr_owner_nudger.py,pr_stage5_scanner.py,pr_nudger_intake.py,pr_nudger_routes.py,pr_nudger_discovery.py,pr_nudger_round.py,run_pr_owner_nudger.sh,render_pr_owner_nudger.py} \
   .claude/skills/dot/{SKILL.md,scripts/dot.sh,scripts/dot_chrome.mjs,scripts/dot_reply.mjs} \
   launchd/org.prw.pr-owner-nudger.plist.template systemd/pr-owner-nudger.{service,timer}.template docs/pr-owner-nudger.md
 # In the extracted workspace on the seat
@@ -134,3 +134,9 @@ After the PR head moves, an authorized managed checkout on the same repository
 and branch can receive a catch-up reminder through its saved owner. The owner
 verifies the head and updates a clean checkout by fast-forward before working
 on the next PR obligation. A stale checkout cannot start a fresh owner.
+
+## Optional zero-LLM Stage 5 scanner mode
+
+The same `launchd` and `systemd` templates can run a 10-minute zero-LLM PR Stage 5 scanner (`scripts/pr_stage5_scanner.py`) by passing `--mode stage5-scan` to `scripts/render_pr_owner_nudger.py`. It defaults to `pr-stage5-scanner`, separate from `pr-owner-nudger`. Passing `--name` explicitly replaces that named configuration in the staging directory. With `--apply`, it reports candidate events as JSON for an operator to inspect. It never types, queues messages or merges. The existing PR owner workflow remains responsible for confirming current head, quorum, evidence and authority before any action. See [docs/pr-stage5-scanner-design.md](pr-stage5-scanner-design.md) for classification rules and report-only commands.
+
+The release archive must include `scripts/pr_stage5_scanner.py` alongside `scripts/pr_owner_nudger.py`; the scanner imports the owner module when started.

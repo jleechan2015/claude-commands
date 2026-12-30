@@ -29,14 +29,18 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--apply", action="store_true", help="enable dispatch in the unit")
-    parser.add_argument("--name", default=DEFAULT_NAME,
+    parser.add_argument("--mode", choices=("nudger", "stage5-scan"), default="nudger",
+                        help="run PR owner nudger (default) or zero-LLM Stage 5 scanner")
+    parser.add_argument("--name",
                         help="unit/label name, for a second lane with its own config and state")
     args = parser.parse_args()
+    name = args.name
+    if name is None:
+        name = "pr-stage5-scanner" if args.mode == "stage5-scan" else DEFAULT_NAME
     try:
-        label, _ = lane_targets(args.name)
+        label, _ = lane_targets(name)
     except ValueError as exc:
         parser.error(str(exc))
-    name = args.name
 
     config = args.config.expanduser().absolute()
     wrapper = ROOT / "scripts" / "run_pr_owner_nudger.sh"
@@ -47,6 +51,8 @@ def main():
             job = plistlib.load(template)
         job["Label"] = label
         job["ProgramArguments"].extend([str(wrapper), "--config", str(config)])
+        if args.mode == "stage5-scan":
+            job["ProgramArguments"].append("--stage5-scan")
         if args.apply:
             job["ProgramArguments"].append("--apply")
         for key in ("StandardOutPath", "StandardErrorPath"):
@@ -58,10 +64,15 @@ def main():
     for suffix in ("service", "timer"):
         filename = f"{DEFAULT_NAME}.{suffix}"
         template = (ROOT / "systemd" / f"{filename}.template").read_text()
+        flags = []
+        if args.mode == "stage5-scan":
+            flags.append("--stage5-scan")
+        if args.apply:
+            flags.append("--apply")
         job = template.replace(DEFAULT_NAME, name).format(
             wrapper=quote_systemd_path(wrapper),
             config=quote_systemd_path(config),
-            apply=" --apply" if args.apply else "",
+            apply=(" " + " ".join(flags)) if flags else "",
         )
         (args.output / f"{name}.{suffix}").write_text(job)
 
