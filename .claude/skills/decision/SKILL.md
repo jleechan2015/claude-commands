@@ -36,7 +36,7 @@ Use whenever the user asks for visual review or has multiple decisions to answer
 ## Phone-Friendly Delivery (Tailscale Serve, Default)
 - Make sheets phone-ready (`viewport-fit=cover`, `>=44px` tap targets, `16px` textarea font to avoid iOS zoom, `env(safe-area-inset-bottom)` on the bottom bar).
 - Default delivery serves the sheet folder via `scripts/decision-serve.py` (`GET /<file>`, `GET /health`, `POST /save` writing `<sheet>-<UTC>.json` + `latest.json` inside `<sheet-dir>/answers/`, path-traversal blocked) behind `tailscale serve --bg --https=<port> http://127.0.0.1:<port>` (tailnet-only, never Funnel); fall back to `file://` only if Tailscale Serve is unavailable and say why.
-- Wire a `Save & Send Back` button to `POST /save` (fallback to `Copy Answers as Markdown`), verify both `curl` and browser `POST /save` end-to-end, and relay the link via `/instinct` when requested.
+- Wire a `Save & Send Back` button to `POST /save` (fallback to `Copy Answers as Markdown`), verify both `curl` and browser `POST /save` end-to-end, and **text the link via `/instinct` by default** in parallel with showing it in chat (the user may answer via `Save & Send Back` or reply directly on `/instinct`).
 
 ## Reading Answers Back
 - Accept pasted Markdown from `Copy Answers as Markdown`, downloaded JSON, or the linked disk JSON file directly (inspect any attached `media[]` / `images[]` entries when present).
