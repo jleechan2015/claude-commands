@@ -1,137 +1,28 @@
-# PR Stage 5 Zero-LLM Scanner Design (`/sq`)
+# Read-only Stage 5 scanner
 
-**Status:** Draft PR (opt-in mode; default observe-only)
-**Reuses:** `scripts/pr_owner_nudger.py`, `scripts/render_pr_owner_nudger.py`, `scripts/run_pr_owner_nudger.sh`, `launchd/org.prw.pr-owner-nudger.plist.template`, `systemd/pr-owner-nudger.{service,timer}.template`
+The optional scanner lists open GitHub pull requests and reports where an owner should check readiness. It uses the existing [owner nudger package](pr-owner-nudger.md) and ten-minute scheduler templates. The ordinary nudger stays the default.
 
-## Goal
+## Run a scan
 
-Add an optional 10-minute, **zero-LLM-token** PR Stage 5 scanner as a mode of the existing `pr-owner-nudger` scheduler (no duplicate scheduler, no new launchd/systemd templates, no external dependencies).
+Use an authenticated GitHub CLI and a JSON configuration containing a `repos` list of `owner/repository` names. Existing nudger `targets` also work. Run the following command from the extracted package.
 
-## Architecture & Reuse
-
-| Concern | Reused Component | New / Extended Behavior |
-|---|---|---|
-| 10-minute schedule | `launchd/org.prw.pr-owner-nudger.plist.template` (`StartInterval=600`, `ProcessType=Interactive`) & `systemd/pr-owner-nudger.{service,timer}.template` (`OnCalendar=*:0/10`) | Zero template edits |
-| Scheduler rendering | `scripts/render_pr_owner_nudger.py` | Optional `--mode {nudger,stage5-scan}` (default `nudger`) and opt-in `--auto-merge` (requires `--mode stage5-scan --apply`) |
-| Entry wrapper | `scripts/run_pr_owner_nudger.sh` | Zero edits (loads shell profile + `gh auth token`, execs `pr_owner_nudger.py`) |
-| CLI dispatch | `scripts/pr_owner_nudger.py` | Optional `--stage5-scan` flag delegates to `scripts/pr_stage5_scanner.py`; existing nudger tick untouched |
-| Stage 5 & CI checks | `pr_owner_nudger.pr_status()`, `pr_owner_nudger._ci_states()`, `pr_owner_nudger.repo_slug()` | Reused verbatim to evaluate `FINAL_READY` and CI rollup attempts |
-| Classification, dedup, coordinator notify, opt-in merge | — | `scripts/pr_stage5_scanner.py` (stdlib-only Python 3.9+) |
-
-## Deterministic Classification (Zero LLM Tokens)
-
-Each open PR is fetched via a single paginated GitHub GraphQL query (`pullRequests(states: OPEN, first: 50)`), then classified deterministically in this order:
-
-1. **Skip (`None` / `SKIPPED_DRAFT`):**
-   - `state != "OPEN"` -> skipped.
-   - `isDraft == true` -> `SKIPPED_DRAFT` (silent).
-2. **Hold / Sensitive (`NEEDS_HUMAN`):**
-   - Hold label (`hold`, `do-not-merge`, `do not merge`, `blocked`, `waiting`, `waiting-human`, `status:hold`, `status:blocked`, `status:waiting`) -> `NEEDS_HUMAN`.
-   - Hold title marker (`[blocked]`, `[hold]`, `[waiting]`, `[waiting human]`, `[wip]`, `[do-not-merge]`) -> `NEEDS_HUMAN`.
-   - Sensitive deployment/billing keyword (`prod deploy`, `production deploy`, `payments switch`, `payment switch`, `stripe live`, `prod-deploy`, `production-deploy`, `payments-switch`, `payment-switch`) in title, labels, or unnegated body lines -> `NEEDS_HUMAN`.
-3. **Readiness gate (`NOT_READY`, silent):**
-   - `mergeable != "MERGEABLE"` or `mergeStateStatus != "CLEAN"` or `ci_status != "reported_success"` or `reviewDecision == "CHANGES_REQUESTED"` -> `NOT_READY`.
-4. **Diff bounds (`NEEDS_HUMAN`):**
-   - Missing file stats, truncated `files` (`hasNextPage == true`), or truncated `labels` (`hasNextPage == true`) -> `NEEDS_HUMAN` (fail closed).
-   - Non-production paths: docs (`docs/`, `*.md`, `*.mdx`, `*.rst`, `*.adoc`, `*.txt`, `README*`, `CHANGELOG*`, `CONTRIBUTING*`, `LICENSE*`, `NOTICE*`), CI (`.github/`, `.circleci/`, `.gitlab-ci*`, `.buildkite/`), tests (`tests/`, `test/`, `__tests__/`, `spec/`, `e2e/`, `integration_tests/`, `test_*.py`, `*_test.*`, `*.test.*`, `*.spec.*`), and logging (`logs/`, `logging/`, `*.log`).
-   - `prod_lines = sum(additions + deletions for f in files if not is_non_prod_path(f.path))`.
-   - `prod_lines > 150` -> `NEEDS_HUMAN`.
-5. **Stage 5 receipt & idle grace gate:**
-   - If Stage 5 `FINAL_READY` receipt is missing (`pr_status(pr) != "final_ready"`):
-     - If `review_idle_minutes > 0` (default **`15`**) and `now - last_commit_time < review_idle_minutes * 60` (using head commit `committedDate`, falling back to `authoredDate`) -> `WAITING_GRACE` (silent; avoids dispatching reviews during rapid push-fix bursts).
-     - If `last_commit_time` is missing or unparseable -> fail safe to `NEEDS_CLOUD_REVIEW` (`reason: missing_stage5_review_receipt_commit_time_unavailable`) so no green PR sits forgotten.
-     - Otherwise (`now - last_commit_time >= review_idle_minutes * 60`, or `review_idle_minutes == 0`) -> `NEEDS_CLOUD_REVIEW`.
-   - Otherwise -> `AUTO_MERGE_ELIGIBLE` (reason `docs_ci_tests_logging_only` if all files are non-production, else `prod_lines_le_150`).
-
-Note: `last_commit_at` and `idle_seconds` are emitted for observability only and are intentionally excluded from the SHA-256 dedup fingerprint so unchanged PRs never re-ping across ticks.
-
-## Coordinator Target Resolution
-
-Because `launchd` and `systemd` timers do not inherit the launching terminal's environment, the kicking-off session target is stored explicitly in the mode-`0600` config JSON:
-
-```json
-{
-  "enabled": true,
-  "state_dir": "~/.local/state/pr-owner-nudger-stage5",
-  "repos": ["jleechanorg/jleechan-skills"],
-  "review_idle_minutes": 15,
-  "auto_merge": false,
-  "merge_method": "squash",
-  "coordinator": {
-    "transport": "auto",
-    "cmux_workspace": "workspace:1",
-    "cmux_surface": "surface:2",
-    "cmux_bin": "cmux",
-    "tmux_target": "coord:0.0",
-    "tmux_bin": "tmux"
-  }
-}
-```
-
-- **macOS (`darwin`) with `transport: "auto"`:** queues a notice with `cmux send` when the configured workspace and surface exist. A zero exit status means queued, not picked up.
-- **Linux (`linux`) with `transport: "auto"`:** queues a notice with `tmux send-keys -l` when the target exists. A zero exit status means queued, not picked up.
-- Explicit `transport: "cmux"` or `"tmux"` overrides auto-detection.
-- Messages are sanitized to a single printable line (no newlines or control characters) before sending.
-
-## SHA-256 Dedup Contract
-
-State lives in `<state_dir>/stage5_scanner.sqlite3` (separate from `receipts.sqlite3` to avoid schema or lock coupling with owner nudging):
-
-```sql
-CREATE TABLE IF NOT EXISTS scan_state (
-    repo TEXT NOT NULL,
-    number INTEGER NOT NULL,
-    fingerprint TEXT NOT NULL,
-    classification TEXT NOT NULL,
-    head_sha TEXT NOT NULL,
-    notified_at REAL NOT NULL,
-    PRIMARY KEY (repo, number)
-);
-```
-
-- Fingerprint is the lowercase SHA-256 hex digest of the canonical sorted-key JSON of `{repo, number, head_sha, classification, reason, prod_lines, non_prod_only}`.
-- Unchanged ticks (same fingerprint already recorded) emit `deduped: true` and send **zero** notifications.
-- Fingerprints are persisted **only after** the coordinator transport queues the notice successfully. Queueing does not prove pickup; the existing PR owner workflow verifies work and state.
-- When a PR leaves the actionable set on a **successfully scanned** repo, its `scan_state` row is deleted so returning to actionable state notifies again. Failed repo fetches never delete prior dedup rows.
-
-## Safety & Opt-In Controls
-
-- **Default observe-only:** running without `--apply` never sends notifications, never writes SQLite, and never merges PRs.
-- **`--apply` without `--auto-merge`:** sends deduped coordinator notifications only; zero merges.
-- Scanner classifications are advisory. They do not authorize merging. Existing owners verify quorum, evidence, current head and merge authority through the regular PR workflow.
-
-## Usage
-
-### Direct run (observe-only)
 ```bash
-python3 scripts/pr_stage5_scanner.py --config "$CONFIG"
+python3 scripts/pr_owner_nudger.py --config "$config" --stage5-scan
 ```
 
-### macOS (`launchd` + `cmux`)
+For scheduled reports, render into a staging directory. Use a separate name to avoid replacing the nudger. Choose `launchd` or `systemd` for the target host.
+
 ```bash
-python3 scripts/render_pr_owner_nudger.py launchd \
-  --mode stage5-scan \
-  --name pr-stage5-scanner \
-  --config "$CONFIG" \
-  --output "$STAGE" \
-  --apply
-plutil -lint "$STAGE/org.prw.pr-stage5-scanner.plist"
+python3 scripts/render_pr_owner_nudger.py systemd --mode stage5-scan \
+  --name pr-stage5-scanner --config "$config" --output "$stage" --apply
 ```
 
-### Linux headless (`systemd` user timer + `tmux`, no Mac required)
-```bash
-python3 scripts/render_pr_owner_nudger.py systemd \
-  --mode stage5-scan \
-  --name pr-stage5-scanner \
-  --config "$CONFIG" \
-  --output "$STAGE" \
-  --apply
-systemd-analyze --user verify "$STAGE"/pr-stage5-scanner.{service,timer}
-```
-Requires `loginctl enable-linger "$USER"` and a running `tmux` target matching `coordinator.tmux_target`.
+With `--apply`, the scanner requires `enabled` to be true. Both modes print JSON records. Neither mode sends messages, issues terminal commands to workers or merges changes. The renderer only writes the requested staging files.
 
-## Limitations
+## Interpret the report
 
-- Path-based non-production detection treats docs/CI/tests/logging file paths as non-production; it does not parse hunks for logging-only edits inside production source files (fails safe by counting those lines toward `prod_lines`).
-- PRs with >100 changed files or >100 labels fail closed to `NEEDS_HUMAN` rather than guessing `prod_lines`.
-- Auto-merge does not substitute for repository branch-protection rules or operator holds not encoded in labels/title/body.
+- Review the head SHA, observed check state, production line estimate and reason. The fingerprint identifies repeated findings. The scanner keeps no delivery ledger.
+- Open drafts, failing checks and conflicts do not qualify as candidates. Explicit hold markers, sensitive labels, incomplete file or label inventories and changes above 150 estimated production lines call for human inspection.
+- A missing readiness record can result in a waiting period after the last commit. The default is 15 minutes. Set `review_idle_minutes` to zero for immediate reporting.
+- An editable readiness record can identify a review candidate. The owner must independently verify current head, approvals, evidence, holds, sensitive scope and merge authority. Free text cannot grant permission.
+- A fetch error leaves that repository unverified. Other repositories can still report results.

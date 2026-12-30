@@ -137,4 +137,6 @@ on the next PR obligation. A stale checkout cannot start a fresh owner.
 
 ## Optional zero-LLM Stage 5 scanner mode
 
-The same `launchd` and `systemd` templates can run a 10-minute zero-LLM PR Stage 5 scanner (`scripts/pr_stage5_scanner.py`) by passing `--mode stage5-scan` to `scripts/render_pr_owner_nudger.py`. With `--apply`, it queues deduplicated notices for the configured coordinator; a successful terminal command records queueing, not pickup. The existing PR owner workflow verifies the current head, review quorum, evidence and merge authority, then handles any merge. The scanner never merges PRs. See [docs/pr-stage5-scanner-design.md](pr-stage5-scanner-design.md) for classification rules, config schema, and copy-paste commands.
+The same `launchd` and `systemd` templates can run a 10-minute zero-LLM PR Stage 5 scanner (`scripts/pr_stage5_scanner.py`) by passing `--mode stage5-scan` to `scripts/render_pr_owner_nudger.py`. With `--apply`, it reports candidate events as JSON for an operator to inspect. It never types, queues messages or merges. The existing PR owner workflow remains responsible for confirming current head, quorum, evidence and authority before any action. See [docs/pr-stage5-scanner-design.md](pr-stage5-scanner-design.md) for classification rules and report-only commands.
+
+The release archive must include `scripts/pr_stage5_scanner.py` alongside `scripts/pr_owner_nudger.py`; the scanner imports the owner module when started.

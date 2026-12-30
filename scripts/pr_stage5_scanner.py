@@ -1,26 +1,20 @@
 #!/usr/bin/env python3
-"""Optional zero-LLM PR Stage 5 scanner extending pr-owner-nudger.
+"""Optional read-only PR Stage 5 scan extending pr-owner-nudger.
 
-Classifies open PRs deterministically, deduplicates coordinator pings by
-SHA-256 fingerprint, routes notifications to cmux (macOS) or tmux (Linux
-headless), and keeps auto-merge strictly opt-in.
+Classifies open PRs deterministically and reports candidates for the existing
+PR owner workflow. It never sends, types, queues, or merges.
 """
 
 import argparse
-from contextlib import closing
 from datetime import datetime, timezone
-import fcntl
 import hashlib
 import json
 import math
-import os
+import time
 from pathlib import Path
 import re
-import shutil
-import sqlite3
 import subprocess
 import sys
-import time
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
@@ -31,19 +25,18 @@ from pr_owner_nudger import _ci_states, pr_status, repo_slug  # noqa: E402
 
 NEEDS_CLOUD_REVIEW = "NEEDS_CLOUD_REVIEW"
 WAITING_GRACE = "WAITING_GRACE"
-AUTO_MERGE_ELIGIBLE = "AUTO_MERGE_ELIGIBLE"
 NEEDS_HUMAN = "NEEDS_HUMAN"
 SKIPPED_DRAFT = "SKIPPED_DRAFT"
 SKIPPED_CLOSED = "SKIPPED_CLOSED"
 NOT_READY = "NOT_READY"
 
-ACTIONABLE_CLASSES = frozenset({NEEDS_CLOUD_REVIEW, AUTO_MERGE_ELIGIBLE, NEEDS_HUMAN})
+ACTIONABLE_CLASSES = frozenset({NEEDS_CLOUD_REVIEW, NEEDS_HUMAN})
 PROD_LINE_THRESHOLD = 150
 DEFAULT_REVIEW_IDLE_MINUTES = 15
-ALLOWED_MERGE_METHODS = frozenset({"squash", "merge", "rebase"})
 
 HOLD_LABELS = frozenset({
     "hold",
+    "hold:operator",
     "do-not-merge",
     "do not merge",
     "blocked",
@@ -66,16 +59,6 @@ HOLD_TITLE_RE = re.compile(
     re.IGNORECASE,
 )
 
-SENSITIVE_KEYWORD_RE = re.compile(
-    r"\b(?:prod(?:uction)?\s+deploy|payments?\s+switch|stripe\s+live)\b",
-    re.IGNORECASE,
-)
-
-NEGATED_PREFIX_RE = re.compile(
-    r"(?:\bno|\bnot(?:\s+a)?|\bwithout|\bnone:?)\s+$",
-    re.IGNORECASE,
-)
-
 NON_PROD_PATH_RES = (
     re.compile(r"(?:^|/)docs/", re.IGNORECASE),
     re.compile(r"\.(?:md|mdx|rst|adoc|txt|log)$", re.IGNORECASE),
@@ -93,8 +76,6 @@ NON_PROD_PATH_RES = (
     re.compile(r"_test\.(?:py|go|rs|c|cc|cpp|h|swift|kt|java|rb|sh)$", re.IGNORECASE),
     re.compile(r"\.(?:test|spec)\.(?:[cm]?[jt]sx?|py|rb)$", re.IGNORECASE),
 )
-
-TMUX_TARGET_RE = re.compile(r"^[A-Za-z0-9_.:@%-]+$")
 
 OPEN_PRS_QUERY = """
 query($owner: String!, $repo: String!, $cursor: String) {
@@ -160,16 +141,6 @@ def is_non_prod_path(path: str) -> bool:
     return any(pattern.search(normalized) for pattern in NON_PROD_PATH_RES)
 
 
-def _match_unnegated_sensitive(text: str) -> Optional[str]:
-    for line in (text or "").splitlines():
-        for match in SENSITIVE_KEYWORD_RE.finditer(line):
-            prefix = line[: match.start()]
-            if NEGATED_PREFIX_RE.search(prefix):
-                continue
-            return match.group(0)
-    return None
-
-
 def _hold_or_sensitive_reason(pr: Dict[str, Any]) -> Optional[str]:
     labels = [
         str(item.get("name", "")).strip().lower()
@@ -186,14 +157,6 @@ def _hold_or_sensitive_reason(pr: Dict[str, Any]) -> Optional[str]:
     hold_match = HOLD_TITLE_RE.search(title)
     if hold_match:
         return f"hold_title:{hold_match.group(0).lower()}"
-
-    title_sensitive = _match_unnegated_sensitive(title)
-    if title_sensitive:
-        return f"sensitive_keyword:{title_sensitive.lower()}"
-
-    body_sensitive = _match_unnegated_sensitive(str(pr.get("body") or ""))
-    if body_sensitive:
-        return f"sensitive_keyword:{body_sensitive.lower()}"
 
     return None
 
@@ -265,7 +228,7 @@ def compute_diff_stats(node: Dict[str, Any]) -> Tuple[Optional[int], bool, Optio
 
 
 def compute_fingerprint(finding: Dict[str, Any]) -> str:
-    """Return lowercase SHA-256 hex fingerprint for dedup on state changes."""
+    """Identify repeated findings across read-only scans."""
     payload = {
         "repo": finding["repo"],
         "number": finding["number"],
@@ -388,98 +351,8 @@ def classify_pr(
     return result(NEEDS_CLOUD_REVIEW, f"stage5_candidate_{eligible_reason}")
 
 
-def _sanitize_line(text: str) -> str:
-    cleaned = " ".join((text or "").splitlines()).strip()
-    return "".join(ch if ch.isprintable() else " " for ch in cleaned)
-
-
-def format_notification(finding: Dict[str, Any]) -> str:
-    """Format a single printable line for cmux or tmux coordinator delivery."""
-    lines_label = (
-        "non-prod-only"
-        if finding.get("non_prod_only")
-        else (f"prod_lines={finding['prod_lines']}" if finding.get("prod_lines") is not None else "prod_lines=unknown")
-    )
-    sha7 = (finding.get("head_sha") or "")[:7]
-    msg = (
-        f"[stage5-scan] {finding['classification']} "
-        f"{finding['repo']}#{finding['number']} ({sha7}) "
-        f"reason={finding['reason']} {lines_label} {finding['url']}"
-    )
-    return _sanitize_line(msg)
-
-
-def resolve_coordinator_transport(
-    coordinator: Optional[Dict[str, Any]],
-    *,
-    platform_name: Optional[str] = None,
-    which: Callable[[str], Optional[str]] = shutil.which,
-) -> Optional[Tuple[str, Dict[str, str]]]:
-    """Select coordinator transport: cmux (macOS) or tmux (Linux headless)."""
-    if not isinstance(coordinator, dict):
-        return None
-    plat = (platform_name or sys.platform).lower()
-    requested = str(coordinator.get("transport") or "auto").lower()
-    if requested not in {"auto", "cmux", "tmux"}:
-        return None
-
-    def cmux_target() -> Optional[Tuple[str, Dict[str, str]]]:
-        ws = str(coordinator.get("cmux_workspace") or "").strip()
-        sf = str(coordinator.get("cmux_surface") or "").strip()
-        cmux_bin = str(coordinator.get("cmux_bin") or "cmux").strip()
-        resolved = cmux_bin if Path(cmux_bin).is_absolute() and os.access(cmux_bin, os.X_OK) else which(cmux_bin)
-        if ws and sf and resolved:
-            return "cmux", {"bin": resolved, "workspace": ws, "surface": sf}
-        return None
-
-    def tmux_target() -> Optional[Tuple[str, Dict[str, str]]]:
-        target = str(coordinator.get("tmux_target") or "").strip()
-        tmux_bin = str(coordinator.get("tmux_bin") or "tmux").strip()
-        resolved = tmux_bin if Path(tmux_bin).is_absolute() and os.access(tmux_bin, os.X_OK) else which(tmux_bin)
-        if target and TMUX_TARGET_RE.fullmatch(target) and not target.startswith("-") and resolved:
-            return "tmux", {"bin": resolved, "target": target}
-        return None
-
-    if requested == "cmux":
-        return cmux_target()
-    if requested == "tmux":
-        return tmux_target()
-
-    if plat == "darwin":
-        return cmux_target() or tmux_target()
-    if plat.startswith("linux"):
-        return tmux_target() or cmux_target()
-    return cmux_target() or tmux_target()
-
-
 def _default_run(cmd: Sequence[str]) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, timeout=15, check=False)
-
-
-def send_notification(
-    transport: str,
-    target: Dict[str, str],
-    message: str,
-    *,
-    run: Callable[[Sequence[str]], subprocess.CompletedProcess] = _default_run,
-) -> bool:
-    """Queue a printable line; command success does not prove coordinator pickup."""
-    line = _sanitize_line(message)
-    if not line:
-        return False
-    if transport == "cmux":
-        base = (target["bin"],)
-        dest = ("--workspace", target["workspace"], "--surface", target["surface"])
-        first = run((*base, "send", *dest, line))
-        if first.returncode != 0:
-            return False
-        return False
-    if transport == "tmux":
-        first = run((target["bin"], "send-keys", "-t", target["target"], "-l", line))
-        if first.returncode != 0:
-            return False
-        return False
-    return False
 
 
 def fetch_open_prs(
@@ -515,89 +388,8 @@ def fetch_open_prs(
             break
         cursor = page_info.get("endCursor")
         if not cursor:
-            break
+            raise ValueError("missing GitHub pagination cursor")
     return nodes
-
-
-def merge_pr(
-    finding: Dict[str, Any],
-    *,
-    method: str = "squash",
-    run: Callable[[Sequence[str]], subprocess.CompletedProcess] = _default_run,
-) -> bool:
-    """Opt-in merge guarded by exact --match-head-commit."""
-    if method not in ALLOWED_MERGE_METHODS:
-        raise ValueError(f"Unsupported merge method: {method}")
-    sha = finding.get("head_sha") or ""
-    if not re.fullmatch(r"[0-9a-f]{40}", sha):
-        return False
-    cmd = [
-        "gh", "pr", "merge", str(finding["number"]),
-        "-R", finding["repo"],
-        f"--{method}",
-        "--match-head-commit", sha,
-    ]
-    return run(cmd).returncode == 0
-
-
-def open_state_db(state_dir: Path, *, create: bool) -> Optional[sqlite3.Connection]:
-    db_path = state_dir / "stage5_scanner.sqlite3"
-    if not create and not db_path.is_file():
-        return None
-    if create:
-        state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    uri = db_path.resolve().as_uri() + ("" if create else "?mode=ro")
-    conn = sqlite3.connect(uri, uri=True, isolation_level=None)
-    if create:
-        conn.execute(
-            """
-            CREATE TABLE IF NOT EXISTS scan_state (
-                repo TEXT NOT NULL,
-                number INTEGER NOT NULL,
-                fingerprint TEXT NOT NULL,
-                classification TEXT NOT NULL,
-                head_sha TEXT NOT NULL,
-                notified_at REAL NOT NULL,
-                PRIMARY KEY (repo, number)
-            )
-            """
-        )
-    return conn
-
-
-def _get_fingerprint(db: Optional[sqlite3.Connection], repo: str, number: int) -> Optional[str]:
-    if db is None:
-        return None
-    try:
-        row = db.execute(
-            "SELECT fingerprint FROM scan_state WHERE repo=? AND number=?",
-            (repo, number),
-        ).fetchone()
-    except sqlite3.Error:
-        return None
-    return row[0] if row else None
-
-
-def _record_fingerprint(db: sqlite3.Connection, finding: Dict[str, Any], now: float) -> None:
-    db.execute(
-        "INSERT OR REPLACE INTO scan_state (repo, number, fingerprint, classification, head_sha, notified_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (
-            finding["repo"],
-            finding["number"],
-            finding["fingerprint"],
-            finding["classification"],
-            finding["head_sha"],
-            now,
-        ),
-    )
-
-
-def _prune_inactive(db: sqlite3.Connection, repo: str, active_numbers: Set[int]) -> None:
-    existing = db.execute("SELECT number FROM scan_state WHERE repo=?", (repo,)).fetchall()
-    for (number,) in existing:
-        if number not in active_numbers:
-            db.execute("DELETE FROM scan_state WHERE repo=? AND number=?", (repo, number))
 
 
 def configured_repos(config: Dict[str, Any], cli_repos: Optional[Sequence[str]] = None) -> List[str]:
@@ -620,120 +412,34 @@ def run_scan(
     config: Dict[str, Any],
     *,
     apply: bool = False,
-    auto_merge: bool = False,
     repos_override: Optional[Sequence[str]] = None,
-    coordinator_override: Optional[Dict[str, Any]] = None,
     fetch_fn: Callable[[str], List[Dict[str, Any]]] = fetch_open_prs,
-    send_fn: Callable[[str, Dict[str, str], str], bool] = send_notification,
-    merge_fn: Callable[[Dict[str, Any], str], bool] = lambda f, m: merge_pr(f, method=m),
-    platform_name: Optional[str] = None,
-    which: Callable[[str], Optional[str]] = shutil.which,
-    now_fn: Callable[[], float] = time.time,
 ) -> List[Dict[str, Any]]:
-    """Run one zero-LLM Stage 5 scan tick and return structured event dicts."""
-    if auto_merge and not apply:
-        raise ValueError("auto_merge requires apply=True")
+    """Report current candidates without contacting a coordinator or merging."""
     if apply and config.get("enabled") is not True:
         return [{"status": "disabled"}]
 
-    allow_merge = False
     review_idle_minutes = validate_review_idle_minutes(
         config.get("review_idle_minutes", DEFAULT_REVIEW_IDLE_MINUTES)
     )
-    merge_method = str(config.get("merge_method") or "squash")
-    if merge_method not in ALLOWED_MERGE_METHODS:
-        raise ValueError(f"Unsupported merge_method: {merge_method}")
-
     repos = configured_repos(config, repos_override)
     if not repos:
         return [{"status": "no_repos_configured"}]
 
-    coordinator = coordinator_override if coordinator_override is not None else config.get("coordinator")
-    resolved_transport = resolve_coordinator_transport(coordinator, platform_name=platform_name, which=which)
-    state_dir = Path(config.get("state_dir", "~/.local/state/pr-owner-nudger")).expanduser().resolve()
-
-    lock_file = None
-    db: Optional[sqlite3.Connection] = None
     results: List[Dict[str, Any]] = []
-    try:
-        if apply:
-            state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-            lock_file = (state_dir / "stage5_scanner.lock").open("a")
-            try:
-                fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return [{"status": "overlapping_tick"}]
-        db = open_state_db(state_dir, create=apply)
-        now = now_fn()
+    now = datetime.now(timezone.utc).timestamp()
 
-        for repo in repos:
-            try:
-                pr_nodes = fetch_fn(repo)
-            except Exception as exc:
-                results.append({"repo": repo, "status": "fetch_error", "error": type(exc).__name__})
-                continue
+    for repo in repos:
+        try:
+            pr_nodes = fetch_fn(repo)
+        except (OSError, RuntimeError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as exc:
+            results.append({"repo": repo, "status": "fetch_error", "error": type(exc).__name__})
+            continue
 
-            active_numbers: Set[int] = set()
-            for node in pr_nodes:
-                finding = classify_pr(repo, node, now=now, review_idle_minutes=review_idle_minutes)
-                cls = finding["classification"]
-                if cls not in ACTIONABLE_CLASSES:
-                    results.append({**finding, "action": "skipped", "notified": False, "deduped": False})
-                    continue
-
-                active_numbers.add(finding["number"])
-                prev_fp = _get_fingerprint(db, finding["repo"], finding["number"])
-                if prev_fp == finding["fingerprint"]:
-                    event = {**finding, "action": "unchanged", "notified": False, "deduped": True}
-                    results.append(event)
-                    continue
-
-                if not apply:
-                    event = {
-                        **finding,
-                        "action": "would_notify",
-                        "notified": False,
-                        "deduped": False,
-                        "transport": resolved_transport[0] if resolved_transport else None,
-                    }
-                    results.append(event)
-                    continue
-
-                merged = False
-                if allow_merge and cls == AUTO_MERGE_ELIGIBLE:
-                    merged = bool(merge_fn(finding, merge_method))
-
-                notified = False
-                status = "coordinator_unavailable"
-                transport_name = None
-                if resolved_transport is not None:
-                    transport_name, target = resolved_transport
-                    message = format_notification(finding)
-                    if merged:
-                        message = _sanitize_line(f"{message} action=auto_merged")
-                    notified = bool(send_fn(transport_name, target, message))
-                    status = "queued" if notified else "notify_failed"
-
-                if notified and db is not None:
-                    _record_fingerprint(db, finding, now)
-
-                results.append({
-                    **finding,
-                    "action": status,
-                    "notified": notified,
-                    "deduped": False,
-                    "transport": transport_name,
-                    "auto_merged": False,
-                })
-
-            if apply and db is not None:
-                _prune_inactive(db, repo, active_numbers)
-    finally:
-        if db is not None:
-            db.close()
-        if lock_file is not None:
-            lock_file.close()
-
+        for node in pr_nodes:
+            finding = classify_pr(repo, node, now=now, review_idle_minutes=review_idle_minutes)
+            report = finding["classification"] in ACTIONABLE_CLASSES
+            results.append({**finding, "action": "report_only" if report else "skipped"})
     return results
 
 
@@ -745,43 +451,17 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--apply", action="store_true",
-                        help="Send deduped coordinator notifications when config enabled=true")
-    parser.add_argument("--auto-merge", action="store_true",
-                        help="Opt in to auto-merging AUTO_MERGE_ELIGIBLE PRs (requires --apply)")
+                        help="Apply enabled scan configuration and report candidates without sending")
     parser.add_argument("--repo", action="append", dest="repos",
                         help="Override configured repos (repeatable)")
-    parser.add_argument("--coordinator-transport", choices=("auto", "cmux", "tmux"))
-    parser.add_argument("--cmux-workspace")
-    parser.add_argument("--cmux-surface")
-    parser.add_argument("--tmux-target")
     args = parser.parse_args(argv)
-
-    if args.auto_merge and not args.apply:
-        parser.error("--auto-merge requires --apply")
 
     try:
         config = json.loads(args.config.read_text())
-        coordinator_override = None
-        if any((args.coordinator_transport, args.cmux_workspace, args.cmux_surface, args.tmux_target)):
-            coordinator_override = dict(config.get("coordinator") or {})
-            if args.coordinator_transport:
-                coordinator_override["transport"] = args.coordinator_transport
-            if args.cmux_workspace:
-                coordinator_override["cmux_workspace"] = args.cmux_workspace
-            if args.cmux_surface:
-                coordinator_override["cmux_surface"] = args.cmux_surface
-            if args.tmux_target:
-                coordinator_override["tmux_target"] = args.tmux_target
-        events = run_scan(
-            config,
-            apply=args.apply,
-            auto_merge=args.auto_merge,
-            repos_override=args.repos,
-            coordinator_override=coordinator_override,
-        )
+        events = run_scan(config, apply=args.apply, repos_override=args.repos)
         for event in events:
             _emit(event)
-    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
         _emit({"status": "blocked_configuration_or_state"})
         return 1
     return 0
