@@ -9,6 +9,11 @@ description: Use when the user invokes /up or asks to persist a user-global codi
 
 A rule gets one editable canonical copy. Other runtimes receive only the minimum tool-specific override or a pointer that names the owner without repeating thresholds, gate lists, or procedures.
 
+## Attention limit: warn, then split
+
+Follow the [canonical /up procedure](../../../.claude/skills/up/SKILL.md#attention-limit-warn-then-split)
+for workload warnings and handoffs with `/cmux-steer`.
+
 ## Workflow
 
 1. Read the proposed instruction and search existing user-global files and skills for its distinctive concepts.
