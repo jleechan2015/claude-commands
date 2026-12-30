@@ -18,7 +18,7 @@ Use whenever the user asks for visual review or has multiple decisions to answer
    - Clear title, short plain-English "where you see it" context, and **inline visuals** (`<img>` / `<video controls preload="metadata">`) when the decision involves UI, art, motion, or layouts.
    - **Links to full raw evidence / GitHub file / unlisted Gist URL** whenever deeper context or source proof exists.
    - **Radio buttons** (`input[type="radio"]`) with one recommended option clearly marked.
-   - **Always a custom text box** (`textarea[data-custom]`) directly underneath so the user can override, combine, or write freeform feedback.
+   - **Always a custom text box directly underneath EVERY individual screen/image** (`textarea[data-custom]`) — never make two screenshots share a single text box — so the user can comment separately on each screen, override, or write freeform feedback.
 5. **3-layer auto-save on every click & keystroke (debounced ~150 ms + `beforeunload`):**
    - **Layer 1 (`localStorage`):** saves immediately under a unique per-file key with a live timestamped status (`Auto-saved · HH:MM:SS`).
    - **Layer 2 (URL hash `#a=<base64-json>` via `history.replaceState`):** keeps answers attached to the URL when copied or bookmarked (skip if >30 KB).
