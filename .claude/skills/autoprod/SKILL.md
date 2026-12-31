@@ -13,7 +13,7 @@ Use [scoped planning and retrospective checks](references/mairon.md) from `/mair
 
 ## Mandatory repository repair
 
-Whenever something goes wrong, including a newly found bug, a failed check, a broken evaluator or an orchestration fault, pause the affected work and require `/harness --fix` in this repository immediately. This applies to every iteration, including recursive improvement. Keep independent work moving. Preserve the failure and investigate even without a known-good journey. Expected test-first failures, a valid losing experiment and a normal resource wait are observations. Investigate unexpected failures in those paths too. Never treat missing evidence alone as a product regression.
+Whenever something goes wrong, including a newly found bug, a failed check, a broken evaluator or an orchestration fault, pause the affected work and require `/harness --fix` in this repository immediately. This applies to every iteration. Keep independent work moving. Preserve the failure and investigate even without a known-good journey. Expected test-first failures, a valid losing experiment and a normal resource wait are observations. Investigate unexpected failures in those paths too. Never treat missing evidence alone as a product regression.
 
 Reuse an open repair. For a confirmed journey regression use the automatic path below. For other faults follow the [incident commands and proof requirements](references/quality.md). A generic incident uses its own recorded intent and proof file instead of a regression batch and reconciliation file. Never change global skills, another checkout or the evaluator under comparison to make a run pass. Keep the original result.
 
@@ -49,9 +49,6 @@ At planning, resolve the applicable instructions and protected change classes be
 - Preserve one known-good version and independent work during recovery. On release failure, stop dependent promotion, use only an authorized recovery path, verify the live result and retain exact receipts. Never invent a successful result or overwrite uncertain external state.
 - Maintain a bounded run, resource/cost limits, immutable forecasts and a truthful handoff. Do not renew a deadline from a timer or expand the goal from a multi-month roadmap.
 
-## Improve the method on request
-
-For an explicit recursive optimization request use the [offline method comparison](references/research.md) in `scripts/runtime.py improve`. Preserve the original recipe. Run matched parent, feedback and neutral methods. Only a child that clears both comparisons can propose the next generation. Report ties, missing evidence, protected failures and the last selected digest. The result never edits the installed policy, executes user-supplied code or grants delivery authority. Normal roadmap audits continue unchanged.
 
 ## Automatic regression discovery and recovery
 
