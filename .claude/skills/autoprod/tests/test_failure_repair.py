@@ -112,3 +112,56 @@ class FailureRepair(unittest.TestCase):
         (self.base/"STOP").touch()
         self.assertEqual(runtime.check(self.base, self.config, 0), "expired")
         self.assertFalse(self.events("observer_error"))
+
+    def test_identity_lookup_failure_after_observer_error_is_recovered_on_restart(self):
+        repo = self.base.parent.resolve()
+        self.config["endpoint"]["repo"] = str(repo)
+        # Real recording path, one failed identity lookup after the error row.
+        with patch.object(incidents, "repo_root", side_effect=OSError("identity probe failed")), \
+                patch.object(runtime, "observe", side_effect=RuntimeError("original failure")), \
+                patch.object(delivery, "cmd") as transport:
+            with self.assertRaisesRegex(RuntimeError, "original failure"):
+                runtime.check(self.base, self.config, 0)
+            transport.assert_not_called()
+        self.assertEqual(len(self.events("observer_error")), 1)
+        self.assertFalse(self.events("incident_intent"))
+        pending_before = incidents.pending(self.base)
+        # New audit process replays the durable failure, but cannot send to an offline endpoint.
+        with patch.object(incidents, "repo_root", return_value=repo), \
+                patch.object(delivery, "endpoint", side_effect=RuntimeError("offline")), \
+                patch.object(delivery, "cmd") as transport:
+            status = self.audit(test_audit.green(), slot="resume")
+            self.assertEqual(status, "pending incident")
+            self.assertTrue(pending_before)
+            transport.assert_not_called()
+            key, = incidents.pending(self.base)
+            self.assertEqual(len(self.events("incident_intent")), 1)
+            self.assertEqual(self.events("incident_delivery")[0]["status"], "failed")
+            next_green = dict(test_audit.green(), current_evidence_ref="another-pass",
+                              reproduction=dict(result="not_reproduced", evidence_ref="another-check"))
+            self.assertEqual(self.audit(next_green, slot=2), "pending incident")
+            self.assertEqual(len(self.events("incident_intent")), 1)
+            transport.assert_not_called()
+            incidents.close(self.base, self.config, key, {name: "proof-"+name for name in incidents.FIELDS})
+            verified = dict(test_audit.green(), current_evidence_ref="post-fix-pass",
+                            reproduction=dict(result="not_reproduced", evidence_ref="post-fix-check"))
+            self.assertEqual(self.audit(verified, slot=3), "clear")
+
+    def test_orphan_observer_error_survives_owner_transfer_without_more_writes(self):
+        repo = self.base.parent.resolve()
+        self.config["endpoint"]["repo"] = str(repo)
+        with patch.object(incidents, "repo_root", side_effect=OSError("identity unavailable")), \
+                patch.object(runtime, "observe", side_effect=RuntimeError("original failure")), \
+                patch.object(delivery, "cmd") as transport:
+            with self.assertRaisesRegex(RuntimeError, "original failure"):
+                runtime.check(self.base, self.config, 0)
+            transport.assert_not_called()
+        before = runtime.history(self.base)
+        with runtime.roles.ownership(self.base.parent / "replacement", self.config, claim=True):
+            pass
+        with patch.object(delivery, "cmd") as transport:
+            with self.assertRaisesRegex(RuntimeError, "different run owns workspace"):
+                runtime.check(self.base, self.config, 1)
+            transport.assert_not_called()
+        self.assertEqual(runtime.history(self.base), before)
+        self.assertTrue(incidents.pending(self.base))
