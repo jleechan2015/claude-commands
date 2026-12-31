@@ -28,13 +28,17 @@ def watch_failure(base,c,slot,epoch):
                 validate()
                 if isinstance(exc, Conflict):
                     exc.record(base)
-                journal.write_events(base,[dict(event="observer_error",slot=slot,
-                                     reason=type(exc).__name__,ref=ref)],validate)
-                # Identify the package operation, never the exception message or a guessed cause.
+                # Identify the operation before publishing the durable failure.
                 sites = [f"{Path(f.f_code.co_filename).name}:{line}" for f,line in traceback.walk_tb(exc.__traceback__)
                          if Path(f.f_code.co_filename).parent == Path(__file__).parent]
                 source = "/".join(["observer", *sites, type(exc).__name__])
-                incidents.report(base,c,source,ref,send_repair)
+                journal.write_events(base,[dict(event="observer_error",slot=slot,
+                                     reason=type(exc).__name__,source=source,ref=ref)],validate)
+                try:
+                    incidents.report(base,c,source,ref,send_repair)
+                except Exception as recording:
+                    journal.write_events(base,[dict(event="incident_recording_failed",ref=ref,
+                                         reason=type(recording).__name__)],validate)
         except Exception:
             # Preserve the original error. A superseded run has no authority to write.
             pass

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+from journal import dispatch_repair
 
 def evidence(reg, result):
     if not isinstance(reg, dict):
@@ -172,14 +173,8 @@ def handle(reg, rows, emit, send, run="", *, review_ok=False):
     if not should_dispatch_fix(rows, key):
         return "existing incident"
     fields["attempt"] = 1 + sum(r["event"]=="harness_fix_intent" for r in log)
-    emit("harness_fix_intent", **fields)
-    try:
-        status = send(key)
-    except Exception:
-        status = "unverified"
-    if status not in ("sent", "unverified", "failed"):
-        status = "unverified"
-    emit("harness_fix_delivery", status=status, **fields)
+    status = dispatch_repair(emit, lambda: send(key), "harness_fix_intent",
+                             "harness_fix_delivery", fields)
     if status == "failed" and sum(r["event"]=="harness_fix_intent" for r in log) >= 2:
         emit("harness_fix_blocked", **fields)
     return status

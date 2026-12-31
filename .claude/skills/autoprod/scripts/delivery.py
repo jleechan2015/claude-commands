@@ -3,7 +3,7 @@ import json, os, re, time
 import subprocess as sp
 from datetime import datetime, timezone
 
-import integration, regression
+import incidents, integration, regression
 import roles
 from receipts import reconcile
 from resources import cmd
@@ -101,6 +101,7 @@ def send_repair(base,c,key):
     return 'unverified'
 
 def replay_pending(base,c):
+    incidents.replay_pending(base,c,send_repair)
     rows=history(base)
     done={r.get('batch') for r in rows if r.get('event') in ('audit','rejected')}
     for r in rows:

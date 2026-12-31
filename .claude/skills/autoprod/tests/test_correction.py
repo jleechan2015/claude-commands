@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import test_audit as fixture
+from test_failure_repair import resolve_observer_faults
 import test_integration as steps
 import delivery
 import runtime
@@ -65,6 +66,8 @@ class Correction(unittest.TestCase):
                         self.assertEqual(bad,"malformed")
                     actual=dict(candidate,landed=steps.OTHER)
                     self.assertNotEqual(self.check("landed",actual,quality=q),"clear")
+                    if bad=="malformed":
+                        resolve_observer_faults(self)
                     if step=="plan":
                         self.assertNotEqual(self.check("preflight",candidate,quality=q),"repair preflight verified")
                         self.assertEqual(self.check("plan",plan),"repair plan verified")
@@ -170,4 +173,5 @@ class Correction(unittest.TestCase):
                 valid=dict(review(steps.OTHER),final_cs="B-cs",final_ponytail="B-pt")
                 for field in ("final_cs","final_ponytail"):
                     self.assertNotEqual(self.check("preflight",target,quality=valid|{field:review()[field]}),"clear")
+                resolve_observer_faults(self)
                 self.assertEqual(self.check("preflight",target,quality=valid),"clear")

@@ -100,3 +100,26 @@ def write_events(base, records, before_commit=None):
 
 def write_event(base, event, **fields):
     return write_events(base, [dict(event=event, **fields)])
+
+def orphan_observer_errors(rows):
+    """A durable observation remains pending until an intent claims its reference."""
+    claimed = {row.get("ref") for row in rows
+               if row.get("event") in ("incident_intent", "incident_reference")}
+    return [row for row in rows if row.get("event") == "observer_error"
+            and row.get("ref") and row["ref"] not in claimed]
+
+
+def dispatch_repair(emit, send, intent_event, delivery_event, fields, delivery_fields=None):
+    """Persist before effect; an interrupted send is never presumed undelivered."""
+    emit(intent_event, **fields)
+    try:
+        status = send()
+    except Exception as exc:
+        status, reason = "unverified", type(exc).__name__
+    else:
+        reason = ""
+    if status not in ("sent", "failed", "unverified"):
+        status = "unverified"
+    emit(delivery_event, status=status, reason=reason,
+         **(fields if delivery_fields is None else delivery_fields))
+    return status

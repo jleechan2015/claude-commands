@@ -31,7 +31,7 @@ def unresolved(rows):
             open_keys.add(key)
         elif event == "incident_closed":
             open_keys.discard(key)
-    return open_keys
+    return open_keys | {row['ref'] for row in journal.orphan_observer_errors(rows)}
 def _lock(base):
     base = Path(base)
     if base.is_symlink() or not base.is_dir():
@@ -83,9 +83,9 @@ def report(base, c, source, ref, send):
                 return intent["fingerprint"]
         generation = sum(r.get("event") == "incident_intent" and r.get("source_key") == source_key for r in rows)
         key = _fingerprint(base, repo, endpoint, c, source_key, ref, generation)
-        journal.write_event(base, "incident_intent", fingerprint=key, source_key=source_key, ref=ref,
-                            repo=repo, endpoint=endpoint, epoch=c.get("started"))
-        try:
+        fields = dict(fingerprint=key, source_key=source_key, ref=ref,
+                      repo=repo, endpoint=endpoint, epoch=c.get("started"))
+        def attempt():
             _active(base, c)
             if _identity(c) != repo:
                 raise ValueError("incident repository changed")
@@ -98,17 +98,22 @@ def report(base, c, source, ref, send):
             _active(base, c)
             if _identity(c) != repo:
                 raise ValueError("incident repository changed")
-            if status not in ("sent", "failed", "unverified"):
-                status = "unverified"
-        except Exception as exc:
-            status = "unverified"
-            reason = type(exc).__name__
-        else:
-            reason = ""
-        journal.write_event(base, "incident_delivery", fingerprint=key, status=status, reason=reason)
+            return status
+        journal.dispatch_repair(lambda event, **values: journal.write_event(base,event,**values),
+                                attempt, "incident_intent", "incident_delivery", fields,
+                                {"fingerprint":key})
         return key
     finally:
         os.close(fd)
+
+def replay_pending(base, c, send):
+    # Only observations that never acquired an intent are eligible for recovery.
+    for row in journal.orphan_observer_errors(journal.history(base)):
+        if row.get("source"):
+            try:
+                report(base, c, row["source"], row["ref"], send)
+            except Exception:
+                continue  # The durable orphan stays pending; never treat it as a green audit.
 
 def pending(base):
     return unresolved(journal.history(base))
@@ -128,7 +133,9 @@ def close(base, c, key, proof, before_commit=None):
         rows = journal.history(base)
         if key not in unresolved(rows):
             raise ValueError("incident is not pending")
-        intent, = [row for row in rows if row.get("event")=="incident_intent" and row["fingerprint"]==key]
+        intents = [row for row in rows if row.get("event")=="incident_intent" and row["fingerprint"]==key]
+        if not intents: raise ValueError("incident has no recorded intent")
+        intent, = intents
         if (intent["repo"], intent["endpoint"], intent["epoch"]) != (repo, c["endpoint"], c.get("started")):
             raise ValueError("incident owner changed")
         inventory = regression.inventory_refs(base)

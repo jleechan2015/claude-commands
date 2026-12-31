@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import test_audit as fixture
+from test_failure_repair import resolve_observer_faults
 import delivery
 import runtime
 from test_regression import report
@@ -33,6 +34,7 @@ class ObserverBytes(unittest.TestCase):
             reproduction=dict(result="not_reproduced",evidence_ref="after-replay"))
         new=fixture.reviewed_payload(self,[fresh])
         new["quality"]=old["quality"]
+        resolve_observer_faults(self)
         self.assertEqual(observe(json.dumps(new).encode()),"clear")
         self.assertEqual(len(self.events("regression_recovery_verified")),1)
     audit = fixture.Audit.audit

@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import test_audit as fixture
+from test_failure_repair import resolve_observer_faults
 import delivery
 import journal
 import runtime
@@ -64,6 +65,7 @@ class GuardedEffects(unittest.TestCase):
         self.assertFalse(self.events("regression_recovery_verified"))
         with patch.object(runtime,"source_revision",return_value="a"*40):
             self.assertNotEqual(self._check(json.dumps(green),3),"clear")
+            resolve_observer_faults(self)
             self.assertEqual(self.audit(fixture.green()|{"current_evidence_ref":"new-current","reproduction":{"result":"not_reproduced","evidence_ref":"new-proof"}},slot=4),"clear")
 
     def test_replacing_second_journey_during_first_transport_blocks_and_stale_replay(self):

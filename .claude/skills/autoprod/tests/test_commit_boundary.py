@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import test_audit as fixture
+from test_failure_repair import resolve_observer_faults
 import delivery
 import runtime
 from test_regression import report
@@ -46,6 +47,7 @@ class CommitBoundary(unittest.TestCase):
                 self._run_response(self._response(stale),2)
         self.reconcile()
         self.assertNotEqual(self._run_response(self._response(stale),3),"clear")
+        resolve_observer_faults(self)
         fresh=self._green("after-reconcile-current","after-reconcile-proof")
         self.assertEqual(self._run_response(self._response(fresh),4),"clear")
 

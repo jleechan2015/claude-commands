@@ -117,15 +117,17 @@ class FailureRepair(unittest.TestCase):
         repo = self.base.parent.resolve()
         self.config["endpoint"]["repo"] = str(repo)
         # Real recording path, one failed identity lookup after the error row.
-        with patch.object(incidents, "repo_root", side_effect=OSError("identity probe failed")), \
+        with patch.object(incidents, "repo_root", side_effect=OSError("identity probe failed")) as identity, \
                 patch.object(runtime, "observe", side_effect=RuntimeError("original failure")), \
                 patch.object(delivery, "cmd") as transport:
             with self.assertRaisesRegex(RuntimeError, "original failure"):
                 runtime.check(self.base, self.config, 0)
             transport.assert_not_called()
+            identity.assert_called_once()
         self.assertEqual(len(self.events("observer_error")), 1)
         self.assertFalse(self.events("incident_intent"))
         pending_before = incidents.pending(self.base)
+        self.assertEqual(len(self.events("incident_recording_failed")), 1)
         # New audit process replays the durable failure, but cannot send to an offline endpoint.
         with patch.object(incidents, "repo_root", return_value=repo), \
                 patch.object(delivery, "endpoint", side_effect=RuntimeError("offline")), \
@@ -165,3 +167,15 @@ class FailureRepair(unittest.TestCase):
             transport.assert_not_called()
         self.assertEqual(runtime.history(self.base), before)
         self.assertTrue(incidents.pending(self.base))
+
+def resolve_observer_faults(case):
+    """Explicit synthetic independent proof for faults exposed by an audit test."""
+    assert incidents.pending(case.base), "expected an open observer fault"
+    repo = str(case.base.parent.resolve())
+    with runtime.roles.ownership(case.base, case.config), \
+            patch.object(incidents, "_identity", return_value=repo):
+        incidents.replay_pending(case.base, case.config, lambda *_: "unverified")
+        for key in sorted(incidents.pending(case.base)):
+            proof = {name: f"observer-repair-{key}-{name}" for name in incidents.FIELDS}
+            incidents.close(case.base, case.config, key, proof)
+    assert not incidents.pending(case.base)
