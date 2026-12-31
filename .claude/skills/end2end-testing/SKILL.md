@@ -127,6 +127,18 @@ Keep deterministic replay in the project's existing relevant CI test selection.
 No new live capture or provider call is implied by a missing fixture or platform
 receipt; use existing authorized evidence or report the exact gap and owner.
 
+## Persisted-state compatibility
+
+For changes to save formats, durable journals, migrations, or load guards, pin
+an actual supported predecessor release artifact and the immutable persisted
+state it produced, including required sidecars (and their historical absence).
+Cold-load a copy through the candidate's shipped entry point, verify identity,
+progression and relevant state, save and cold-reload it again. Include negative
+integrity/rollback controls where the contract requires them. A fixture created
+by the candidate may test behavior but is not predecessor-release evidence.
+If a supported predecessor artifact or fixture is missing, report the
+compatibility gate as unverified; do not replace it with a current-format save.
+
 ## Claim boundaries
 
 | Fixture | What it can prove | What it cannot prove |
