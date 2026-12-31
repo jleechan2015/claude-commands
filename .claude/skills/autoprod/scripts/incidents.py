@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import journal
+import regression
 
 FIELDS = ("red", "cause", "fix", "green", "related", "control", "independent", "protected")
 
@@ -136,10 +137,7 @@ def close(base, c, key, proof):
         intent, = [row for row in rows if row.get("event")=="incident_intent" and row["fingerprint"]==key]
         if (intent["repo"], intent["endpoint"], intent["epoch"]) != (repo, c["endpoint"], c.get("started")):
             raise ValueError("incident owner changed")
-        prior = {row.get("ref") for row in rows if row.get("event") == "incident_intent"}
-        for row in rows:
-            if row.get("event") == "incident_closed":
-                prior.update(row.get("proof", {}).values())
+        prior = regression.owners(rows)
         if any(value in prior for value in values):
             raise ValueError("incident evidence was already used")
         journal.write_event(base, "incident_closed", fingerprint=key, proof={k: proof[k].strip() for k in FIELDS})
@@ -172,12 +170,11 @@ def main(argv=None):
         if not runtime.active(base, c):
             raise RuntimeError("run stopped or expired")
         with roles.ownership(base, c):
-            runtime.check_endpoint(c)
-            _identity(c)
             if args.action == "report":
                 key = report(base, c, args.values[0], args.values[1], delivery.send_repair)
                 result = {"status": "pending", "fingerprint": key}
             else:
+                runtime.check_endpoint(c)
                 proof = roles.read(Path(args.values[1]).resolve(strict=True))
                 key = close(base, c, args.values[0], proof)
                 result = {"status": "closed", "fingerprint": key}

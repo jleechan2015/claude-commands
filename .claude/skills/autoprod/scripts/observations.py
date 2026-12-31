@@ -6,7 +6,7 @@ import incidents
 import roles
 from regression import OBSERVATIONS, REVIEWS, check_failed
 from resources import cmd
-from delivery import active, endpoint, registry, send_repair, write_event
+from delivery import active, registry, send_repair, write_event
 from journal import history
 
 @contextmanager
@@ -19,8 +19,9 @@ def watch_failure(base,c,slot,epoch):
         write_event(base,"observer_error",slot=slot,reason=type(exc).__name__,ref=ref)
         try:
             with roles.ownership(base,c) as current:
-                if current!=epoch or not active(base,c) or endpoint(c)!=c['endpoint']:
+                if current!=epoch or not active(base,c):
                     raise RuntimeError("observer lost ownership")
+                # send_repair checks the endpoint after report persists the intent.
                 incidents.report(base,c,"observer/"+type(exc).__name__,ref,send_repair)
         except Exception as blocked:
             write_event(base,"incident_blocked",slot=slot,ref=ref,reason=type(blocked).__name__)

@@ -16,7 +16,6 @@ class FailureRepair(unittest.TestCase):
         repo = self.base.parent.resolve()
         self.config["endpoint"]["repo"] = str(repo)
         with patch.object(incidents, "repo_root", return_value=repo), \
-                patch("observations.endpoint", return_value=self.config["endpoint"]), \
                 patch.object(delivery, "steer", return_value="unverified") as send:
             for _ in range(2):
                 with patch.object(runtime, "observe", side_effect=RuntimeError("observer failed")), \
@@ -51,3 +50,38 @@ class FailureRepair(unittest.TestCase):
     def test_healthy_audit_does_not_dispatch_an_incident(self):
         self.assertEqual(self.audit(test_audit.green()),"clear")
         self.assertFalse(incidents.pending(self.base))
+
+    def test_endpoint_loss_preserves_failure_across_resume_without_send(self):
+        repo = self.base.parent.resolve()
+        self.config["endpoint"]["repo"] = str(repo)
+        with patch.object(incidents, "repo_root", return_value=repo), \
+                patch.object(delivery, "endpoint", side_effect=RuntimeError("offline")), \
+                patch.object(runtime, "observe", side_effect=ValueError("observer failed")), \
+                patch.object(delivery, "cmd") as send:
+            with self.assertRaisesRegex(ValueError, "observer failed"):
+                runtime.check(self.base, self.config, 0)
+            send.assert_not_called()
+        self.assertEqual(self.audit(test_audit.green(), slot="resume"), "pending incident")
+        self.assertEqual(len(incidents.pending(self.base)), 1)
+        self.assertEqual(self.events("incident_delivery")[0]["status"], "failed")
+
+    def test_incident_receipts_and_audit_evidence_share_first_use(self):
+        repo = self.base.parent.resolve()
+        self.config["endpoint"]["repo"] = str(repo)
+        self.assertEqual(self.audit(test_audit.green()), "clear")
+        with patch.object(incidents, "repo_root", return_value=repo):
+            key = incidents.report(self.base, self.config, "infra", "outage", lambda *_: "sent")
+            proof = {field: "incident-"+field for field in incidents.FIELDS}
+            for stale in ("new-pass", "new-verification", "baseline-1"):
+                with self.subTest(stale=stale), self.assertRaises(ValueError):
+                    incidents.close(self.base, self.config, key, dict(proof, green=stale))
+            incidents.close(self.base, self.config, key, proof)
+        self.assertFalse(incidents.pending(self.base))
+        for n, stale in enumerate(("outage", *proof.values())):
+            item = dict(test_audit.green(), current_evidence_ref=stale,
+                        reproduction=dict(result="not_reproduced", evidence_ref=f"post-{n}"))
+            with self.subTest(stale=stale):
+                self.assertNotEqual(self.audit(item, slot="resume"), "clear")
+        fresh = dict(test_audit.green(), current_evidence_ref="fresh",
+                     reproduction=dict(result="not_reproduced", evidence_ref="fresh-replay"))
+        self.assertEqual(self.audit(fresh, slot=2), "clear")

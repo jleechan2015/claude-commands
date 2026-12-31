@@ -121,16 +121,17 @@ def owners(rows):
     used = {}
     for row in rows:
         event = row.get("event")
-        if event == "repair_reconciled":
-            used.setdefault(row.get("evidence"), "repair")
+        if event in ("incident_intent", "observer_error", "repair_reconciled"):
+            used.setdefault(row["evidence" if event == "repair_reconciled" else "ref"], "repair")
+        elif event == "incident_closed":
+            for ref in row["proof"].values():
+                used.setdefault(ref, "repair")
         if event not in ("batch", "audit", "rejected"):
             continue
         # The inventory predates its own observation, even on the first rejected audit.
         for role, ref in fixed_refs(row).items():
             used.setdefault(ref, role)
-        for ref in row.get("references", []):
-            used.setdefault(ref, "observation")
-        for ref in references(row.get("report", {})):
+        for ref in (*row.get("references", []), *references(row.get("report", {}))):
             used.setdefault(ref, "observation")
     return used
 

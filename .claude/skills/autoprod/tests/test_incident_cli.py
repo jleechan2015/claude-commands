@@ -55,6 +55,24 @@ class IncidentCLI(unittest.TestCase):
         self.assertEqual(sent[0][1:], ("source-key", "red-proof", "sent"))
         sender.assert_called_once_with(self.base, self.config, "/harness --fix " + "a" * 64, repair=True)
 
+    def test_offline_report_is_durable_and_not_resent_after_restart(self):
+        import delivery, roles, runtime, journal
+        self.config["uuid"] = "workspace"
+        with roles.ownership(self.base, self.config, claim=True):
+            pass
+        roles.save(self.base / "run.json", self.config)
+        with patch.object(runtime, "root", self.root), patch.object(runtime, "check_window"), \
+                patch.object(incidents, "repo_root", return_value=self.repo.resolve()), \
+                patch.object(runtime, "endpoint", side_effect=RuntimeError("offline")), \
+                patch.object(delivery, "endpoint", side_effect=RuntimeError("offline")), \
+                patch.object(delivery, "cmd") as transport, patch("sys.stdout"):
+            self.assertEqual(incidents.main(["trial-1", "report", "fault", "field-report"]), 0)
+            self.assertEqual(incidents.main(["trial-1", "report", "fault", "field-report"]), 0)
+        transport.assert_not_called()
+        self.assertEqual(len(incidents.pending(self.base)), 1)
+        self.assertEqual([r["event"] for r in journal.history(self.base)],
+                         ["incident_intent", "incident_delivery"])
+
     def test_close_reads_proof_as_data_and_rejects_extra_command_arguments(self):
         import roles
         proof_file = self.root / "proof.json"
