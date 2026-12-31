@@ -147,10 +147,7 @@ def boundary(base,c,kind):
     return check(base,c,kind,admit=True)
 
 def main(stack):
-    if sys.argv[1:2]==['improve']:
-        import improve
-        return improve.main(sys.argv[2:])
-    p=argparse.ArgumentParser(epilog='Use improve --help for bounded offline method comparisons.')
+    p=argparse.ArgumentParser()
     p.add_argument('action',choices=['arm','serve','status','stop','resume',*STEPS])
     p.add_argument('run')
     p.add_argument('--workspace'); p.add_argument('--duration'); p.add_argument('--started',type=int)
