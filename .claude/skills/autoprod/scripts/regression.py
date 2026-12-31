@@ -3,7 +3,6 @@ import hashlib
 import json
 import re
 
-
 def evidence(reg, result):
     if not isinstance(reg, dict):
         return False
@@ -15,12 +14,10 @@ def evidence(reg, result):
     return (all(isinstance(x, str) and x.strip() == x and x for x in values)
             and len(set(values[1:])) == 3)
 
-
 def confirmed_regression(reg):
     return (evidence(reg, "reproduced") and reg.get("verdict") == "confirmed"
             and isinstance(reg.get("cause"), str) and bool(reg["cause"].strip())
             and reg.get("recommendation") == "invoke_harness_fix")
-
 
 def regression_fingerprint(reg, rows, run=""):
     identity = (reg["journey_id"], reg["baseline_evidence_ref"])
@@ -30,11 +27,9 @@ def regression_fingerprint(reg, rows, run=""):
     raw = json.dumps([run, *identity, generation], sort_keys=True)
     return hashlib.sha256(raw.encode()).hexdigest()
 
-
 def attempts(rows, key):
     return [r for r in rows if r.get("fingerprint") == key
             and r.get("event") in ("harness_fix_delivery", "harness_fix_intent", "repair_reconciled")]
-
 
 def accepted(rows, key):
     """A durable inbox acknowledgement survives interruption before delivery logging."""
@@ -42,14 +37,6 @@ def accepted(rows, key):
                 and r.get("state") in ("queued", "delivered", "read"))
                or (r.get("event") == "harness_fix_delivery" and r.get("fingerprint") == key
                    and r.get("status") == "sent") for r in rows)
-
-
-def check_failed(row,receipt):
-    """A completed repair contradicts a definitive delivery failure."""
-    if (row.get("status")=="failed" and isinstance(receipt,dict)
-            and receipt.get("attempt")==row["attempt"] and receipt.get("outcome")=="completed"):
-        raise RuntimeError("repair completion conflicts with failed delivery")
-
 
 def should_dispatch_fix(rows, key):
     log = attempts(rows, key)
@@ -59,20 +46,16 @@ def should_dispatch_fix(rows, key):
     return not accepted(rows, key) and count < 3 and (log[-1].get("status") == "failed"
                           or log[-1].get("outcome") == "not_delivered")
 
-
 # Operator contract: require both design reviews and proof of the whole failure pattern.
 REVIEWS = ("proposal_ponytail", "proposal_cs", "final_ponytail", "final_cs")
 PATTERN = ("related_red_ref", "related_green_ref", "control_ref", "protected_ref")
 OBSERVATIONS = ("current_evidence_ref", "evidence_ref", "ref", *PATTERN)
 
-
 def distinct(values):
     return all(isinstance(v, str) and v and v == v.strip() for v in values) and len(set(values)) == len(values)
 
-
 def git_id(value):
     return isinstance(value, str) and re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", value)
-
 
 def reviewed(result, target):
     q = result.get("quality")
@@ -85,7 +68,6 @@ def reviewed(result, target):
             and distinct([q.get(k) for k in REVIEWS])
             and all(type(q.get(k)) is int and q[k] >= 0 for k in ("prod_added", "prod_deleted")))
 
-
 def references(items):
     """Recognize evidence fields independently of the surrounding schema."""
     if isinstance(items, list):
@@ -97,7 +79,6 @@ def references(items):
                 yield value.strip()
             else:
                 yield from references(value)
-
 
 def fixed_refs(batch):
     """These receipts may persist, but never substitute for another evidence role."""
@@ -115,14 +96,24 @@ def fixed_refs(batch):
                 fields[json.dumps([k, receipt.get("kind"), receipt.get("revision")])] = receipt.get("ref")
     return {k:v.strip() for k,v in fields.items() if isinstance(v,str) and v.strip()}
 
+def inventory_refs(base):
+    import roles
+    target = base / "target.json"
+    journeys = base / "journeys.json"
+    return fixed_refs({"protected": roles.read(journeys) if journeys.is_file() else {},
+                       "target": {"deployment": roles.read(target) if target.is_file() else None}})
 
-def owners(rows):
+
+def owners(rows, inventory=None):
     """First use wins. A later rejection can neither erase nor reassign a receipt."""
-    used = {}
+    used = {ref:role for role,ref in (inventory or {}).items()}
     for row in rows:
         event = row.get("event")
-        if event in ("incident_intent", "observer_error", "repair_reconciled"):
+        if event in ("incident_intent", "incident_reference", "observer_error", "repair_reconciled"):
             used.setdefault(row["evidence" if event == "repair_reconciled" else "ref"], "repair")
+        elif event in ("repair_receipt_conflict","repair_conflict_resolved"):
+            if isinstance(row.get("evidence"),str):
+                used.setdefault(row["evidence"].strip(), "repair")
         elif event == "incident_closed":
             for ref in row["proof"].values():
                 used.setdefault(ref, "repair")
@@ -135,7 +126,6 @@ def owners(rows):
             used.setdefault(ref, "observation")
     return used
 
-
 def independent(batch, rows):
     fields = fixed_refs(batch)
     current = set(fields.values())
@@ -143,10 +133,8 @@ def independent(batch, rows):
     return (len(current) == len(fields) and not current.intersection(references(batch["report"]))
             and all(used.get(ref, role) == role for role,ref in fields.items()))
 
-
 def fresh(reg, rows):
     return set(references(reg)).isdisjoint(owners(rows))
-
 
 def verified_recovery(reg, rows, key):
     if not (evidence(reg, "not_reproduced") and reg.get("verdict") == "not_confirmed"
@@ -161,7 +149,6 @@ def verified_recovery(reg, rows, key):
     return (distinct(refs + [reg["baseline_evidence_ref"],reg["current_evidence_ref"],
                              reg["reproduction"]["evidence_ref"]])
             and fresh(reg, rows))
-
 
 def handle(reg, rows, emit, send, run="", *, review_ok=False):
     red = confirmed_regression(reg)

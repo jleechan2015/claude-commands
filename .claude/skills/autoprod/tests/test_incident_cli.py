@@ -85,7 +85,8 @@ class IncidentCLI(unittest.TestCase):
             closer = stack.enter_context(patch.object(incidents, "close", return_value="b" * 64))
             with patch("sys.stdout"):
                 self.assertEqual(incidents.main(["trial-1", "close", "b" * 64, str(proof_file)]), 0)
-            closer.assert_called_once_with(self.base, self.config, "b" * 64, proof)
+            self.assertEqual(closer.call_args.args[:4],(self.base, self.config, "b" * 64, proof))
+            closer.call_args.args[4]()
             with self.assertRaises(ValueError):
                 incidents.main(["trial-1", "report", "source-key", "red-proof", "arbitrary-command"])
             self.assertEqual(reader.call_count, 2)

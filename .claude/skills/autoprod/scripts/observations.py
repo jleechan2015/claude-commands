@@ -2,9 +2,13 @@
 from contextlib import contextmanager
 import json
 import time
+import traceback
+from pathlib import Path
 import incidents
+import journal
 import roles
-from regression import OBSERVATIONS, REVIEWS, check_failed
+from regression import OBSERVATIONS, REVIEWS
+from receipts import Conflict, consumed, check_receipts
 from resources import cmd
 from delivery import active, registry, send_repair, write_event
 from journal import history
@@ -16,15 +20,24 @@ def watch_failure(base,c,slot,epoch):
         yield
     except Exception as exc:
         ref=f"observer-{time.time_ns()}"
-        write_event(base,"observer_error",slot=slot,reason=type(exc).__name__,ref=ref)
         try:
             with roles.ownership(base,c) as current:
-                if current!=epoch or not active(base,c):
-                    raise RuntimeError("observer lost ownership")
-                # send_repair checks the endpoint after report persists the intent.
-                incidents.report(base,c,"observer/"+type(exc).__name__,ref,send_repair)
-        except Exception as blocked:
-            write_event(base,"incident_blocked",slot=slot,ref=ref,reason=type(blocked).__name__)
+                def validate():
+                    if current!=epoch or not active(base,c):
+                        raise RuntimeError("observer lost ownership")
+                validate()
+                if isinstance(exc, Conflict):
+                    exc.record(base)
+                journal.write_events(base,[dict(event="observer_error",slot=slot,
+                                     reason=type(exc).__name__,ref=ref)],validate)
+                # Identify the package operation, never the exception message or a guessed cause.
+                sites = [f"{Path(f.f_code.co_filename).name}:{line}" for f,line in traceback.walk_tb(exc.__traceback__)
+                         if Path(f.f_code.co_filename).parent == Path(__file__).parent]
+                source = "/".join(["observer", *sites, type(exc).__name__])
+                incidents.report(base,c,source,ref,send_repair)
+        except Exception:
+            # Preserve the original error. A superseded run has no authority to write.
+            pass
         raise
 
 def objects(text,hook):
@@ -90,31 +103,6 @@ def verified(base,c,slot,response,initial,epoch,check_endpoint):
         if not any(r.get("event") in ("batch","rejected") and r.get("slot")==slot
                    for r in history(base)[before:]):
             reject_output(base,slot,response.stdout,c.get("proof_target"))
-
-
-def consumed(base):
-    """Snapshot outside the journal lock. Final validation only reads operator files."""
-    pending={}
-    for row in history(base):
-        key=row.get("fingerprint")
-        if row.get("event")=="repair_reconciled" or (
-                row.get("event")=="harness_fix_delivery" and row.get("status")=="failed"):
-            pending[key]=row
-        elif row.get("event") in ("harness_fix_intent","regression_recovery_verified"):
-            pending.pop(key,None)
-    return pending
-
-
-def check_receipts(base, pending):
-    for key,row in pending.items():
-        path=base/"reconciled"/(key+".json")
-        receipt=roles.read(path) if path.is_file() and not path.is_symlink() else None
-        if row.get("status")=="failed":
-            check_failed(row,receipt)
-            continue
-        if (not isinstance(receipt,dict) or type(receipt.get("attempt")) is not int
-                or any(receipt.get(k)!=row[k] for k in ("attempt","outcome","evidence","fingerprint"))):
-            raise RuntimeError("reconciled receipt changed")
 
 
 def reject_output(base,slot,text,target=None):

@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 import integration, regression
 import roles
+from receipts import reconcile
 from resources import cmd
 from journal import write_event, write_events, history
 
@@ -87,29 +88,6 @@ def registry(base):
     if not isinstance(data,dict) or not all(isinstance(v,str) and v.strip() for v in data.values()):
         return {}
     return data
-
-def reconcile(base):
-    latest={r['fingerprint']:r for r in history(base) if r.get('event')=='harness_fix_intent'}
-    for key in latest:
-        rows=history(base)
-        log=regression.attempts(rows,key)
-        if log[-1]['event']=='repair_reconciled':continue
-        path=base/'reconciled'/(key+'.json')
-        if not path.is_file() or path.is_symlink():continue
-        try:receipt=roles.read(path)
-        except (ValueError,OSError):continue
-        if not isinstance(receipt,dict):continue
-        attempt=latest[key]['attempt']
-        if type(receipt.get('attempt'))!=int or receipt['attempt']!=attempt:continue
-        if receipt.get('outcome')=='not_delivered' and regression.accepted(rows,key):continue
-        regression.check_failed(log[-1],receipt)
-        proof=receipt.get('evidence')
-        if (receipt.get('fingerprint')==key and receipt.get('outcome') in ('completed','not_delivered')
-                and regression.distinct([proof]) and regression.fresh({'ref':proof},rows)):
-            write_event(base,'repair_reconciled',fingerprint=key,attempt=attempt,outcome=receipt['outcome'],evidence=proof)
-            if (attempt==3 and receipt['outcome']=='not_delivered'
-                    and not any(r.get('event')=='harness_fix_blocked' and r.get('fingerprint')==key for r in rows)):
-                write_event(base,'harness_fix_blocked',fingerprint=key,attempt=attempt)
 
 def pending(rows):
     closed={x['fingerprint'] for x in rows if x.get('event')=='regression_recovery_verified'}

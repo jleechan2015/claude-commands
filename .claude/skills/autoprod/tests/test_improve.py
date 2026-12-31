@@ -100,7 +100,7 @@ class Experiments(TestCase):
 
     def test_realized_outcomes_change_which_strategy_gets_the_next_attempt(self):
         # Recorded independent executions, not a proposal's prediction.
-        methods=['smallest','trace','replay']
+        methods=['smallest','trace','unused','replay']
         def record(label, winner):
             return dict(family=label,results={
                 m:dict(candidate=label+'-'+m, replay=label+'-'+m, baseline_red=True,
@@ -134,6 +134,15 @@ class Experiments(TestCase):
         self.assertEqual(improve.run(self.run.parent/'tie',dataset)['state'],'inconclusive')
         dataset['banks'][0][0]['results']['smallest']['replay']='different'
         self.assertEqual(improve.run(self.run.parent/'bad',dataset)['state'],'integrity_failure')
+        dataset['banks'][0][0]=record('0','trace')
+        for key,value,state in [('replay','different','integrity_failure'),('candidate_pass',None,'unknown'),
+                                ('protected',False,'protected_regression')]:
+            invalid=json.loads(json.dumps(dataset))
+            invalid['banks'][1][-1]['results']['unused'][key]=value
+            root=self.run.parent/('unused-'+key)
+            result=improve.run(root,invalid)
+            self.assertEqual((result['state'],result['evaluations']),(state,0))
+            self.assertEqual(improve.verify(root),result)
         dataset['banks'][0][0]=record('cal1','trace')
         with self.assertRaises(ValueError):
             improve.run(self.run.parent/'reused',dataset)

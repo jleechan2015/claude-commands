@@ -24,6 +24,10 @@ class Incidents(unittest.TestCase):
         self.cwd = patch.object(incidents, "repo_root", return_value=root.resolve())
         self.cwd.start()
         self.addCleanup(self.cwd.stop)
+        import delivery
+        self.endpoint = patch.object(delivery, "endpoint", return_value=self.config["endpoint"])
+        self.endpoint.start()
+        self.addCleanup(self.endpoint.stop)
 
     def test_report_records_dispatch_and_duplicate_is_one_send(self):
         sent = []
@@ -110,6 +114,62 @@ class Incidents(unittest.TestCase):
         self.assertEqual(incidents.pending(self.base), {key})
         incidents.close(self.base, self.config, key, proof)
         self.assertEqual(incidents.pending(self.base), set())
+
+    def test_pre_audit_inventory_cannot_be_reused_to_close_incident(self):
+        (self.base / "journeys.json").write_text('{"journey":"known-baseline"}')
+        key = incidents.report(self.base, self.config, "failure-a", "red-1", lambda *args: "sent")
+        proof = dict(red="red-2", cause="cause-2", fix="fix-2", green="green-2",
+                     related="related-2", control="known-baseline", independent="independent-2",
+                     protected="protected-2")
+        with self.assertRaisesRegex(ValueError, "already used"):
+            incidents.close(self.base, self.config, key, proof)
+        self.assertIn(key, incidents.pending(self.base))
+
+    def test_repeated_source_reserves_new_reference_without_resending(self):
+        sent = []
+        send = lambda *args: sent.append(args[-1]) or "sent"
+        key = incidents.report(self.base, self.config, "same-source", "red-1", send)
+        self.assertEqual(incidents.report(self.base, self.config, "same-source", "red-2", send), key)
+        proof = dict(red="red-3", cause="cause", fix="fix", green="green", related="related",
+                     control="control", independent="independent", protected="protected")
+        with self.assertRaisesRegex(ValueError, "already used"):
+            incidents.close(self.base, self.config, key, dict(proof, related="red-2"))
+        self.assertEqual(sent, [key])
+
+    def test_close_rechecks_effect_identity_at_commit(self):
+        key = incidents.report(self.base, self.config, "failure-a", "red-1", lambda *args: "sent")
+        proof = dict(red="red-2", cause="cause-2", fix="fix-2", green="green-2",
+                     related="related-2", control="control-2", independent="independent-2",
+                     protected="protected-2")
+        with self.assertRaisesRegex(RuntimeError, "stop|expired"):
+            import journal
+            replace = journal._replace
+            def interrupt(path, data, before_commit=None):
+                (self.base / "STOP").touch()
+                return replace(path, data, before_commit)
+            with patch.object(journal, "_replace", side_effect=interrupt):
+                incidents.close(self.base, self.config, key, proof)
+        self.assertIn(key, incidents.pending(self.base))
+
+    def test_replacement_between_sending_write_and_hook_cannot_receive_repair(self):
+        import delivery
+        bound = self.config["endpoint"]
+        with patch.object(delivery,"endpoint",side_effect=[bound,dict(bound,process="replacement")]), \
+                patch.object(delivery,"cmd") as transport:
+            key=incidents.report(self.base,self.config,"fault","red",delivery.send_repair)
+        transport.assert_not_called()
+        self.assertIn(key,incidents.pending(self.base))
+        self.assertEqual(journal.history(self.base)[-1]["status"],"unverified")
+
+    def test_close_endpoint_swap_is_rejected_by_cli_boundary(self):
+        key = incidents.report(self.base, self.config, "failure-a", "red-1", lambda *args: "sent")
+        proof = dict(red="red-2", cause="cause-2", fix="fix-2", green="green-2",
+                     related="related-2", control="control-2", independent="independent-2",
+                     protected="protected-2")
+        with self.assertRaisesRegex(RuntimeError, "coordinator changed"):
+            incidents.close(self.base, self.config, key, proof,
+                            lambda: (_ for _ in ()).throw(RuntimeError("coordinator changed")))
+        self.assertIn(key, incidents.pending(self.base))
 
 
 if __name__ == "__main__":

@@ -55,21 +55,20 @@ def experiment(spec,emit):
     sources=[Path(f).read_bytes() for f in (__file__,lab.__file__,journal.__file__,roles.__file__,
                                             Path(__file__).with_name('runtime.py'))]
     emit('freeze',config=spec,source=[digest(s) for s in sources],initial=digest(parent))
-    for transition,(calibration,bank) in enumerate(zip(spec['feedback'],spec['banks']),1):
-        selected=digest(parent)
-        policies={'parent':parent}
-        recorded=spec['mode']=='recorded'
-        if recorded:
-            public=[]
-            for case in calibration:
-                results={}
+    recorded=spec['mode']=='recorded'
+    if recorded:
+        for group in spec['feedback']+spec['banks']:
+            for case in group:
                 for name,row in sorted(case['results'].items()):
                     status=outcome(lab.evidence(row))
                     if status not in ('verified_success','verified_failure'):
-                        emit('calibration.failed',transition=transition,case=digest(case),strategy=name,verdict=status)
+                        emit('archive.failed',case=digest(case),strategy=name,verdict=status)
                         return finish(rows,parent,count,status)
-                    results[name]=status=='verified_success'
-                public.append(results)
+    for transition,(calibration,bank) in enumerate(zip(spec['feedback'],spec['banks']),1):
+        selected=digest(parent)
+        policies={'parent':parent}
+        if recorded:
+            public=[{k:v['candidate_pass'] for k,v in case['results'].items()} for case in calibration]
             data=canonical(public)
         else:
             data=canonical(lab.calibration(calibration))

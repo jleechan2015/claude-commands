@@ -15,13 +15,10 @@ import regression
 
 FIELDS = ("red", "cause", "fix", "green", "related", "control", "independent", "protected")
 
-
 def repo_root(cwd=None):
     result = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd,
                             capture_output=True, text=True, check=True, timeout=10)
     return Path(result.stdout.strip()).resolve()
-
-
 def unresolved(rows):
     open_keys = set()
     for row in rows:
@@ -35,8 +32,6 @@ def unresolved(rows):
         elif event == "incident_closed":
             open_keys.discard(key)
     return open_keys
-
-
 def _lock(base):
     base = Path(base)
     if base.is_symlink() or not base.is_dir():
@@ -44,8 +39,6 @@ def _lock(base):
     fd = os.open(base / "incidents.lock", os.O_CREAT | os.O_RDWR, 0o600)
     fcntl.flock(fd, fcntl.LOCK_EX)
     return fd
-
-
 def _identity(c):
     configured = Path(c["repo"]).resolve(strict=True)
     actual = repo_root()
@@ -53,26 +46,21 @@ def _identity(c):
     if not configured.is_dir() or actual != configured or Path(endpoint["repo"]).resolve(strict=True) != configured:
         raise ValueError("incident repository identity mismatch")
     return str(configured)
-
-
 def _active(base, c):
     if (Path(base) / "STOP").exists():
         raise RuntimeError("run stopped")
     if not isinstance(c.get("until"), (int, float)) or time.time() >= c["until"]:
         raise RuntimeError("run expired")
 
-
 def _source_key(source):
     if not isinstance(source, str) or not source.strip():
         raise ValueError("source key is required")
     return hashlib.sha256(source.strip().encode()).hexdigest()
 
-
 def _fingerprint(base, repo, endpoint, c, source, ref, generation):
     payload = [str(Path(base).resolve()), repo, endpoint, c.get("uuid"), c.get("started"), source, ref, generation]
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(raw.encode()).hexdigest()
-
 
 def report(base, c, source, ref, send):
     source_key = _source_key(source)
@@ -89,6 +77,9 @@ def report(base, c, source, ref, send):
         intents = [r for r in rows if r.get("event") == "incident_intent" and r.get("fingerprint") in open_keys]
         for intent in reversed(intents):
             if intent.get("source_key") == source_key:
+                if ref != intent.get("ref") and not any(r.get("event") == "incident_reference" and
+                        r.get("fingerprint") == intent["fingerprint"] and r.get("ref") == ref for r in rows):
+                    journal.write_event(base, "incident_reference", fingerprint=intent["fingerprint"], ref=ref)
                 return intent["fingerprint"]
         generation = sum(r.get("event") == "incident_intent" and r.get("source_key") == source_key for r in rows)
         key = _fingerprint(base, repo, endpoint, c, source_key, ref, generation)
@@ -98,7 +89,12 @@ def report(base, c, source, ref, send):
             _active(base, c)
             if _identity(c) != repo:
                 raise ValueError("incident repository changed")
-            status = send(base, c, key)
+            import delivery
+            def before_effect():
+                _active(base, c)
+                if _identity(c) != repo or delivery.endpoint(c) != endpoint:
+                    raise RuntimeError("coordinator changed")
+            status = send(base, dict(c, before_effect=before_effect), key)
             _active(base, c)
             if _identity(c) != repo:
                 raise ValueError("incident repository changed")
@@ -114,12 +110,10 @@ def report(base, c, source, ref, send):
     finally:
         os.close(fd)
 
-
 def pending(base):
     return unresolved(journal.history(base))
 
-
-def close(base, c, key, proof):
+def close(base, c, key, proof, before_commit=None):
     if not isinstance(key, str) or not key:
         raise ValueError("incident fingerprint is required")
     if not isinstance(proof, dict) or any(not isinstance(proof.get(k), str) or not proof[k].strip() for k in FIELDS):
@@ -137,14 +131,22 @@ def close(base, c, key, proof):
         intent, = [row for row in rows if row.get("event")=="incident_intent" and row["fingerprint"]==key]
         if (intent["repo"], intent["endpoint"], intent["epoch"]) != (repo, c["endpoint"], c.get("started")):
             raise ValueError("incident owner changed")
-        prior = regression.owners(rows)
+        inventory = regression.inventory_refs(base)
+        prior = regression.owners(rows, inventory)
         if any(value in prior for value in values):
             raise ValueError("incident evidence was already used")
-        journal.write_event(base, "incident_closed", fingerprint=key, proof={k: proof[k].strip() for k in FIELDS})
+        def validate():
+            _active(base, c)
+            if _identity(c) != repo: raise ValueError("incident repository changed")
+            if before_commit: before_commit()
+            if inventory != regression.inventory_refs(base):
+                raise ValueError("incident inventory changed")
+            _active(base,c)
+        journal.write_events(base, [dict(event="incident_closed", fingerprint=key,
+                                         proof={k: proof[k].strip() for k in FIELDS})], validate)
         return key
     finally:
         os.close(fd)
-
 
 def main(argv=None):
     import delivery
@@ -176,11 +178,10 @@ def main(argv=None):
             else:
                 runtime.check_endpoint(c)
                 proof = roles.read(Path(args.values[1]).resolve(strict=True))
-                key = close(base, c, args.values[0], proof)
+                key = close(base, c, args.values[0], proof, lambda: runtime.check_endpoint(c))
                 result = {"status": "closed", "fingerprint": key}
     print(json.dumps(result, sort_keys=True))
     return 0
-
 
 if __name__ == "__main__":
     try:

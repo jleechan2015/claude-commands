@@ -2,6 +2,7 @@
 """Bounded cmux designer loop. One launchd job per workspace, no permanent service."""
 import argparse, fcntl, json, os, re, runpy, subprocess as sp, sys, time, roles
 from pathlib import Path
+from contextlib import ExitStack
 from integration import STEPS, SUCCESS, failed_landing, correction
 from delivery import active, dispatch, endpoint, history, lookup, notify, reconcile, registry, replay_pending, utc, write_event
 from resources import admission, budget, cmd
@@ -48,31 +49,30 @@ def check_endpoint(c):
 
 def check(base,c,slot,*,admit=False):
     # Serialize observation and decision so an earlier result cannot overtake a later one.
-    with (base/'audit.lock').open('a') as lock:
+    with (base/'audit.lock').open('a') as lock, ExitStack() as audit:
         fcntl.flock(lock,fcntl.LOCK_EX)
-        if slot in STEPS:write_event(base,'boundary_started',slot=slot)
-        failed=failed_landing(history(base))
-        if slot in ("plan","preflight") and failed:
-            if not (base/'target.json').is_file() or not correction(read(base/'target.json'),failed):
-                return "unresolved landing"
         if not active(base,c):return 'expired'
         if admit and not admission():raise RuntimeError('resource floor')
         with roles.ownership(base,c) as epoch:
+            audit.enter_context(watch_failure(base,c,slot,epoch))
+            if slot in STEPS:write_event(base,'boundary_started',slot=slot)
+            failed=failed_landing(history(base))
+            if slot in ("plan","preflight") and failed:
+                if not (base/'target.json').is_file() or not correction(read(base/'target.json'),failed):
+                    return "unresolved landing"
             check_endpoint(c)
             snapshot=binding(base,c,source_revision)
-            receipts=consumed(base)
             def validate():
                 check_endpoint(c)
                 if binding(base,c,source_revision)!=snapshot:raise RuntimeError('audit inputs changed')
                 check_receipts(base,receipts)
                 if not active(base,c):raise RuntimeError('inactive run')
             c=dict(c,proof_target=snapshot,before_effect=validate)
-            check_receipts(base,receipts)
-            replay_pending(base,c)
             reconcile(base)
             receipts=consumed(base)
-        with watch_failure(base,c,slot,epoch):
-            return observe(base,c,slot,epoch)
+            check_receipts(base,receipts)
+            replay_pending(base,c)
+        return observe(base,c,slot,epoch)
 
 def observe(base,c,slot,epoch):
     refs=lookup(c)
@@ -196,5 +196,4 @@ def main(stack):
         '--','/usr/bin/env','PATH='+os.environ['PATH'],sys.executable,'-B',str(here),'serve',args.run,*(['--resuming'] if args.action=='resume' else []))
     print(json.dumps(c))
 if __name__=='__main__':
-    from contextlib import ExitStack
     with ExitStack() as stack:main(stack)

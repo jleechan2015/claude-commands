@@ -148,8 +148,14 @@ class RecoverySafety(unittest.TestCase):
             self.assertEqual(len(self.events("harness_fix_intent")),1)
             self.assertFalse(self.events("repair_reconciled"))
 
-            # Removing the contradictory receipt resolves the conflict; the failed attempt retries once.
             path.unlink()
+            with self.assertRaisesRegex(RuntimeError,"conflicts"):
+                delivery.reconcile(self.base)
+            def resolve(ref):
+                digest=self.events("repair_receipt_conflict")[-1]["digest"]
+                runtime.save(path.with_suffix(".resolution.json"),
+                             dict(digest=digest,outcome="not_delivered",evidence=ref))
+            resolve("independent-proof")
             self.audit(report(current_evidence_ref="retry-red",reproduction=dict(result="reproduced",evidence_ref="retry-proof")),slot=2)
             self.assertEqual(len(self.events("harness_fix_intent")),2)
             second=self.events("harness_fix_intent")[-1]
@@ -165,3 +171,31 @@ class RecoverySafety(unittest.TestCase):
                 reproduction=dict(result="reproduced",evidence_ref="third-proof")),slot=3))
             self.assertEqual(send.call_count,2)
             self.assertFalse(self.events("regression_recovery_verified"))
+
+            # A stale receipt is still checked against its own failed attempt.
+            runtime.save(path,dict(fingerprint=key,attempt=first["attempt"],
+                outcome="completed",evidence="late-conflicting-completion"))
+            with self.assertRaisesRegex(RuntimeError,"conflicts"):
+                delivery.reconcile(self.base)
+            self.assertFalse(self.events("repair_reconciled"))
+            runtime.save(path,dict(fingerprint=key,attempt=2,outcome="completed",evidence="replacement"))
+            with self.assertRaisesRegex(RuntimeError,"conflicts"):
+                self.audit(fixture.green(),slot=4)
+            self.assertFalse(self.events("regression_recovery_verified"))
+            self.assertEqual(send.call_count,2)
+            resolve("fresh-independent-proof")
+            delivery.reconcile(self.base)
+            self.assertEqual(self.events("repair_reconciled")[-1]["attempt"],2)
+            self.assertEqual(len(self.events("repair_receipt_conflict")),2)
+
+    def test_newly_registered_evidence_is_owned_before_its_first_audit(self):
+        with patch.object(delivery,"steer",return_value="unverified"):
+            self.audit(report())
+        key=self.events("harness_fix_intent")[-1]["fingerprint"]
+        runtime.save(self.base/"journeys.json",{"journey-a":"baseline-1","new":"added-baseline"})
+        runtime.save(self.base/"target.json",{"scope_ref":"new-scope","policy_ref":"new-policy"})
+        for ref in ("added-baseline","new-scope","new-policy","new-work"):
+            runtime.save(self.base/"reconciled"/(key+".json"),dict(fingerprint=key,attempt=1,
+                         outcome="completed",evidence=ref))
+            delivery.reconcile(self.base)
+        self.assertEqual([r["evidence"] for r in self.events("repair_reconciled")],["new-work"])

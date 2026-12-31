@@ -39,7 +39,9 @@ class FailureRepair(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,"original failure"):
                 runtime.check(self.base,self.config,0)
             send.assert_not_called()
-            self.assertTrue(self.events("incident_blocked"))
+            self.assertFalse(self.events("observer_error"))
+            self.assertFalse(self.events("incident_blocked"))
+            self.assertFalse(incidents.pending(self.base))
 
     def test_unresolved_incident_blocks_every_promotion_including_landing_corrections(self):
         for slot in (*runtime.STEPS, 1):
@@ -85,3 +87,28 @@ class FailureRepair(unittest.TestCase):
         fresh = dict(test_audit.green(), current_evidence_ref="fresh",
                      reproduction=dict(result="not_reproduced", evidence_ref="fresh-replay"))
         self.assertEqual(self.audit(fresh, slot=2), "clear")
+
+    def test_preparation_and_observer_failures_do_not_share_a_repair(self):
+        repo = self.base.parent.resolve()
+        self.config["endpoint"]["repo"] = str(repo)
+        with patch.object(incidents, "repo_root", return_value=repo), patch.object(delivery, "cmd") as send:
+            with patch.object(runtime, "endpoint", side_effect=RuntimeError("offline")), \
+                    patch.object(delivery, "endpoint", side_effect=RuntimeError("offline")), \
+                    self.assertRaisesRegex(RuntimeError, "offline"):
+                runtime.check(self.base, self.config, 0)
+            send.assert_not_called()
+            first, = incidents.pending(self.base)
+            self.assertEqual(self.audit(test_audit.green(), slot="resume"), "pending incident")
+            with patch.object(runtime, "observe", side_effect=RuntimeError("offline")), \
+                    patch.object(delivery, "steer", return_value="sent"), self.assertRaises(RuntimeError):
+                runtime.check(self.base, self.config, 1)
+            second, = incidents.pending(self.base) - {first}
+            incidents.close(self.base, self.config, first, {name: "proof-"+name for name in incidents.FIELDS})
+            self.assertEqual(incidents.pending(self.base), {second})
+
+    def test_resource_wait_and_stop_do_not_open_incidents(self):
+        with patch.object(runtime, "admission", return_value=False), self.assertRaisesRegex(RuntimeError, "resource"):
+            runtime.check(self.base, self.config, 0, admit=True)
+        (self.base/"STOP").touch()
+        self.assertEqual(runtime.check(self.base, self.config, 0), "expired")
+        self.assertFalse(self.events("observer_error"))
