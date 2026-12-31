@@ -52,10 +52,10 @@ def check(base,c,slot,*,admit=False):
     with (base/'audit.lock').open('a') as lock, ExitStack() as audit:
         fcntl.flock(lock,fcntl.LOCK_EX)
         if not active(base,c):return 'expired'
-        if admit and not admission():raise RuntimeError('resource floor')
         with roles.ownership(base,c) as epoch:
-            audit.enter_context(watch_failure(base,c,slot,epoch))
             if slot in STEPS:write_event(base,'boundary_started',slot=slot)
+            if admit and not admission():raise RuntimeError('resource floor')
+            audit.enter_context(watch_failure(base,c,slot,epoch))
             failed=failed_landing(history(base))
             if slot in ("plan","preflight") and failed:
                 if not (base/'target.json').is_file() or not correction(read(base/'target.json'),failed):
