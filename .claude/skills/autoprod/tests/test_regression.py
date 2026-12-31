@@ -60,7 +60,7 @@ class Regression(unittest.TestCase):
         key = r.regression_fingerprint(initial, [])
         rows = [{"event": "harness_fix_intent", "fingerprint":key},
                 {"event": "harness_fix_delivery", "fingerprint":key, "status":"sent"},
-                {"event": "repair_reconciled", "fingerprint":key, "outcome":"completed"}]
+                {"event": "repair_reconciled", "fingerprint":key, "outcome":"completed", "evidence":"repair-proof"}]
         recovered = report(
             verdict="not_confirmed",
             pattern=pattern(key, "sibling"),
@@ -70,7 +70,7 @@ class Regression(unittest.TestCase):
         )
         self.assertTrue(r.verified_recovery(recovered, rows, key))
         for bad in (None, {}, {"verdict":"fail"}, {"fingerprint":"wrong"},
-                    {"related_red_ref":"current-green"}, {"control_ref":"sibling/suite"}):
+                    {"related_red_ref":"repair-proof"}, {"related_red_ref":"current-green"}, {"control_ref":"sibling/suite"}):
             amended=dict(recovered,pattern=(recovered["pattern"]|bad if bad else bad))
             self.assertFalse(r.verified_recovery(amended,rows,key))
         self.assertFalse(r.verified_recovery(recovered,rows[:-1]+[dict(rows[-1],outcome="not_delivered")],key))
