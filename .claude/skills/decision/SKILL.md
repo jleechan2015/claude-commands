@@ -8,6 +8,8 @@ description: Generate a self-contained interactive HTML sheet for human-requeste
 Use whenever the user asks for visual review or has multiple decisions to answer.
 
 ## Required Structure
+0. **Always generate via `scripts/build.py` (never hand-splice HTML):**
+   Run `python3 scripts/build.py spec.json [--out /path/to/<topic>-YYYY-MM-DD-HHMM.html]`. It enforces the dark/light theme (`decision_theme_v1`), slim single-row mobile bottom bar (`Save & Send Back` + `Copy` + `More ▾`), 3-layer auto-save, per-media text boxes, collapsed `<details class="pr-summary">`, never-overwrite `-vN` naming, required DOM ID checks, and `node` JS syntax verification.
 1. **Never overwrite an existing HTML decision file — always create a new one:** Use a unique versioned/timestamped filename under a leased scratch directory (`diskm scratch-dir <topic>`), e.g. `<topic>-YYYY-MM-DD-HHMM.html` (append `-v2`, `-v3` if generating multiple sheets in the same minute). Never overwrite, mutate, or reload a file the user may currently have open or be typing in. Keep all referenced local images/videos beside the HTML using **relative paths** (never cross-directory `file://` paths, which browsers block).
 2. **Dark / Light mode toggle at the top, Dark Mode default:** Persist the chosen theme under the shared `localStorage` key `decision_theme_v1` across decision sheets and avoid pure `#000000` (WCAG 2.2 AA/AAA + Material 3 anti-halation + GitHub Primer neutrals):
    - **Dark (default):** `--bg: #0d1117`, `--card: #161b22`, `--input: #010409`, `--line: #30363d`, `--ink: #f0f6fc`, `--muted: #a5b0bd`, `--accent: #e5be6e`
