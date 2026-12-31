@@ -40,7 +40,9 @@ owner requirements, not a whole-repository semantic dump to restamp unchanged
 proof. This scope boundary does not waive real-service, auth, provider, BQ,
 source/provenance, visual or integrity gates, independent code/advice quorum, or
 separate user/merge authority. An observed acceptance violation remains FAIL,
-never a limitation or nonblocking P1.
+never a limitation or nonblocking P1; a model-behaviour criterion with a
+pre-declared pass rate is judged under
+[§ 9](#9-observed-acceptance-violations).
 
 For every claim being reviewed, directly open and inspect **all available
 claim-scoped raw evidence content and source records**, including failed and
@@ -278,6 +280,7 @@ Before PASS, list every forbidden-state observation in the raw artifacts (reques
 
 - [ ] An observation either one forbids → **FAIL**. It may not be moved to Does NOT Prove, `limits`, a follow-up bead or a P1 "wording" item, and narrowing the claim (e.g. "protected endpoints only", "no zero-network claim") does not clear it. Exits: a code fix with fresh evidence, or the user accepting that exact behavior in a live message.
 - [ ] A benign label (transport-only, warmup, best-effort, no content) is not a waiver: the disclosure and acceptance govern, not the payload.
+- [ ] **Model behaviour by rate:** when a criterion concerns sampled model output and its pass rate and baseline were declared before the judged runs, judge the measured rate against that declaration. Report counts and denominators for both arms, missing observations and every counterexample. A failing sample within the declared rate is not by itself FAIL; missing the rate → **FAIL**. A rate chosen after seeing the results does not count, and deterministic criteria (including security, privacy and consent) keep the rule above.
 - [ ] Reviewer prompts must not carry the author's classification of the observation; the reviewer judges it from the raw artifact.
 
 Example: if a warm-up request fires while consent is off under a dialog saying "Nothing is sent until you allow it", neither filing it as a nonblocking follow-up nor handing the reviewer a "transport-only" assessment allows PASS, and no video bundle passes without an independent AI review of the frames.
