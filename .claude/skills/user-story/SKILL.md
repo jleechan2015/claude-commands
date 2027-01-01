@@ -42,7 +42,7 @@ For LLM or other probabilistic behavior, specify the user's task, supplied conte
 
 ## Visuals and evidence
 
-For every UI journey, provide an indexed visual companion. Draw the screen and transition map first. Show the shared visual language, layout, typography, spacing, content, affordances, keyboard focus and accessibility. Supply a viewable mock for each proposed screen, distinct state and important moment, including supported desktop and phone layouts. Map stories to relevant screens or states. Cover meaningful empty, populated, selected, loading, disabled, success, and error states where they change what the user sees or can do. Include responsive, theme, or content variants only when they change the experience.
+For every UI journey, provide an indexed visual companion. Draw the screen and transition map first. Show the shared visual language, layout, typography, spacing, content, affordances, keyboard focus and accessibility. Supply a viewable mock for each proposed screen, distinct state and important moment, including supported desktop and phone layouts. Maintain a feature → story → state → visual index so every in-scope UI feature maps to the states that change what a person sees or can do. Include responsive, theme, or content variants only when they change the experience.
 
 Label each visual artifact as one of:
 
@@ -50,7 +50,7 @@ Label each visual artifact as one of:
 - **Proposed design:** an intended future or illustrative UI. It is not evidence that the product already behaves that way.
 - **Unresolved:** the screen or behavior is not known well enough; state the gap rather than filling it with a plausible mock.
 
-For an existing screen, capture the running product in the relevant state. If it is unavailable, identify the missing proof. Open each image and verify its content before citing it. Do not claim a mock is runtime proof. For behavior over time, a still only proves its captured moment; add a sequence, transcript, or other suitable evidence when the transition matters. Record relevant account/access mode or feature flags when they could affect the observation. Date evidence and re-check old material before describing it as current.
+For existing behavior, each meaningful UI state in the index needs an observed capture from the running product in that state, or an explicit unresolved gap with its impact. Identify the product revision/build, date, and any account/access mode or feature flags that affect the observation. Open each image and verify it shows the named feature and state. A capture of one state does not cover sibling states or the feature as a whole. Re-check captures against the current product before calling them current; retain stale images as dated history, never as present-state proof. If the state is unavailable, identify the missing proof. Do not claim a mock is runtime proof. For behavior over time, a still only proves its captured moment; add a sequence, transcript, or other suitable evidence when the transition matters.
 
 For non-UI behavior, use prose, examples, and linked technical contracts as appropriate; do not manufacture a UI mock to represent invisible work. When auditing, distinguish documented intent, observed behavior, and verified runtime behavior.
 
@@ -63,7 +63,7 @@ Adapt names and depth to the repository. A compact deliverable can be one `USER_
 3. Journey map, including entry points and cross-journey transitions.
 4. Stories grouped by user experience area, each with acceptance criteria and relevant links.
 5. Visual companion or screen/state map where relevant.
-6. Coverage and open questions: map requested or parent-spec areas to journeys/stories, or explicitly mark them out of scope with a reason.
+6. Coverage and open questions: map requested or parent-spec areas to journeys/stories and UI features to states and visuals, or explicitly mark them unresolved or out of scope with a reason.
 7. For substantial specs, a short methodology note explaining sources, evidence limits, and review performed.
 
 Do not create placeholder files or indexes for form's sake. Keep links resolvable and list every deliverable document from the entry point.
