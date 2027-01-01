@@ -254,9 +254,8 @@ storage-state file for each run (Google signs a reused Gemini snapshot out
 after one use):
 
 ```bash
-# Resolve scratch directory via ~/.claude/skills/scratch-space/SKILL.md
-SCRATCH_DIR="$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh "web-advice")"
-# Or allocate a managed evidence directory: diskm scratch-new <repo-path> web-advice --kind evidence
+# Inside the admitted evidence job, keep the storage state private.
+SCRATCH_DIR="${OUTPUT_ROOT:?missing admitted output directory}"
 
 python3 ~/.claude/skills/web-advice/scripts/playwright_cookie_driver.py \
   --site chatgpt --storage-state "${SCRATCH_DIR}/chatgpt-storage.json" \

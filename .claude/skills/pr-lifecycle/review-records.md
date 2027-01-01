@@ -139,7 +139,7 @@ remain in force.
 
 ## Observational Scratch runtime telemetry (`run.stats.json`)
 
-Optional derived sidecar for non-enforcing metrics. It is never a competing authority, schema enforcement, or second ledger. The driver may write it from already-fetched candidate, gate, or job events, with no new model or tool calls. Write it only in host Scratch space (`~/.claude/skills/scratch-space/scripts/scratch-dir.sh [subpath]` or `diskm scratch-new`, falling back to `/tmp` only when unconfigured). Never write it into the repository tree or `$HOME`. Unknown values MUST be `null`; never fabricate cost, idle time, or token estimates. Never include credentials, tokens, secrets, or private personal messages. Stats cannot delay gates, block stage transitions, or become gating criteria.
+Optional derived sidecar for non-enforcing metrics. It is never a competing authority, schema enforcement, or second ledger. The driver may write it from already-fetched candidate, gate, or job events, with no new model or tool calls. Write it only in host Scratch space (`diskm scratch-dir [subpath]` on the configured Scratch volume; if Scratch is unavailable, stop and report the failure). Never write it into the repository tree or `$HOME`. Unknown values MUST be `null`; never fabricate cost, idle time, or token estimates. Never include credentials, tokens, secrets, or private personal messages. Stats cannot delay gates, block stage transitions, or become gating criteria.
 
 Structure of `run.stats.json`:
 ```json

@@ -197,7 +197,7 @@ steps.
 
 ## Isolation invariants (always, when parallelizing)
 
-- Disjoint per-worker workspaces / output files: resolve disposable build output, test scratch, and evidence bundles dynamically via canonical [`${CLAUDE_HOME:-$HOME/.claude}/skills/scratch-space/SKILL.md`](../scratch-space/SKILL.md) using `diskm scratch-new <repo-path> <purpose> --kind build|evidence` or `${CLAUDE_HOME:-$HOME/.claude}/skills/scratch-space/scripts/scratch-dir.sh [subpath]`; allocate git worktrees under `~/.worktrees/<repo>/<name>` via `diskm worktree-new <repo-path> <branch>`.
+- Give each worker a separate output path under the assigned `OUTPUT_ROOT`. Follow [Scratch](../scratch-space/SKILL.md) on the execution host and budget for all workers and retries together.
 - Single-writer for any shared ledger/manifest.
 - Order-deterministic merged results (sort by id, never completion order).
 - Instance-scoped container/process names so concurrent workers can't collide.

@@ -135,14 +135,8 @@ When the initial state must remain pristine for comparative verification or mult
 Export the post-replay state and execution artifacts to a discoverable local directory on the dedicated Scratch volume resolved dynamically via the canonical scratch skill [`~/.claude/skills/scratch-space/SKILL.md`](../scratch-space/SKILL.md):
 
 ```bash
-# Recommended evidence directory convention:
-# Resolve dynamically via ~/.claude/skills/scratch-space/SKILL.md:
-# Option A (managed lease via diskm):
-#   EVIDENCE_DIR="$(diskm scratch-new <repo-path> repro-export --kind evidence)"
-# Option B (canonical scratch resolver script):
-#   EVIDENCE_DIR="$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh "<project>/repro-exports/<slug>")"
-
-EVIDENCE_DIR="$(~/.claude/skills/scratch-space/scripts/scratch-dir.sh "<project>/repro-exports/<slug>")"
+# Run the exporter inside an admitted evidence job.
+EVIDENCE_DIR="${OUTPUT_ROOT:?missing admitted output directory}"
 
 # Example export commands depending on the stack:
 # 1. Database dump / query output:

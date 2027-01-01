@@ -128,6 +128,9 @@ if [ -z "$CONTEXT" ]; then
   exit 1
 fi
 
+# Verify independent command support before this step. If the agent itself
+# requires admission and this launcher cannot provide it, defer dispatch.
+# Resolving a checkout directory does not admit a producer.
 # Scratch is the only mirror destination. `diskm scratch-dir` performs the
 # host-specific volume, availability, and admission checks. Keep the checkout
 # and the agent's generated output in separate paths. A resolver failure is
