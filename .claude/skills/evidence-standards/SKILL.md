@@ -48,7 +48,7 @@ Evidence must **prove what you claim**. The strongest evidence is a raw request/
 
 - **Diff-Derived Claim Coverage (Including Platform-Divergent Paths):** Evidence must cover every user-visible behavior the diff adds or changes, not only the PR's stated claims; build the claim list from the diff itself (see `evidence-coverage`). For visible copy, show the label or its absence in the matching rendered state on each revision. Source quotes alone apply only to verified non-rendered changes with no runtime impact. Code that runs on only one platform (`Platform.OS` branches, `*.web.*`/`*.native.*` files, `window`/`document`/`history` listeners, native-only modules) must be listed path by path, with its user-visible behavior proved on the platform where it executes.
 
-**After any evidence-gathering pass, you MUST reconfirm** what the evidence proves and what it does NOT prove, in your response to the user as well as in the bundle's "What This Evidence Does NOT Prove" section. That section lists untested scope only: observed behavior that the user's acceptance or the UI's own disclosure forbids is a FAIL, never a limit or follow-up (`evidence-review` check 9).
+**After any evidence-gathering pass, you MUST reconfirm** what the evidence proves and what it does NOT prove, in your response to the user as well as in the bundle's "What This Evidence Does NOT Prove" section. That section lists untested scope only: observed behavior that the user's acceptance or the UI's own disclosure forbids is a FAIL, never a limit or follow-up (`evidence-review` check 9, which also states the one pass-rate exception).
 
 ## Continuous video only — slideshows are forbidden
 

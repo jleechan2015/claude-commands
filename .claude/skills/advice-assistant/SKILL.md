@@ -42,7 +42,7 @@ Default quorum follows [`../advice/SKILL.md`](../advice/SKILL.md#2-select-indepe
 
 - **Default cap: 6 review rounds** per PR or target (matching [`pr-lifecycle`'s six-round default](../pr-lifecycle/review-routing.md#codex-review-dispatch)).
 - **Renewal:** After 6 rounds, do not auto-start round 7. Further rounds may be authorized explicitly in **blocks of 6** (rounds 7–12, etc.).
-- **Mandatory `/harness` check when a class repeats:** When a second round blocks on the same failure class, stop and run `/harness` (see [`../harness-engineering/SKILL.md`](../harness-engineering/SKILL.md)) to find why the class was not fixed as a whole, then pass a class-wide check on the new head before the next dispatch.
+- **Mandatory `/harness` check when a class repeats:** When a second round blocks on the same failure class, stop and run `/harness` (see [`../harness-engineering/SKILL.md`](../harness-engineering/SKILL.md)) to find why the class was not fixed as a whole, then pass a class-wide check on the head being sent before the next dispatch.
 - Record each round number, reviewed SHA, seats dispatched, dispositions, and remaining budget in the orchestration ledger.
 
 ## 4. Delivery verification
