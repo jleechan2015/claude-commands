@@ -64,8 +64,9 @@ Nothing is lost and nothing starts over. Verified on 9 Codex lanes at once: each
    ```
    Snapshot the pids before the restart and require one that was not there, **and** require the resumed
    conversation to be the same id (a `--last` resume into a different session exits 10). Choose **Leave paused** if prompted.
-   Verify the requested account in `/status` → Session before resuming any authorized goal. This account check is required by
-   PR #1195, “Verify the Codex account in each restored cmux tab.” A wrong or unknown session must never
+   For an account-specific restore, verify the requested account in `/status` → Session before
+   resuming a goal (operator instruction, 2027-01-01, to verify each restored Codex tab uses
+   the selected account). A wrong or unknown session must never
    reach the point where the lane begins work: an old process that
    survived is **not** a restart, and `bash: 5ucodexc: command not found` leaves exactly that
    situation (the old TUI still running while your command never ran). Check the `send` and `Enter`
