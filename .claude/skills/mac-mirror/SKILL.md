@@ -70,6 +70,15 @@ If `$BRANCH` is empty (detached HEAD) or `$DIRTY` is non-empty, stop and tell th
 
 If `$REMOTE_URL` is an HTTPS URL with an embedded credential (`https://<token>@host/...`), warn the user before continuing: that URL gets written verbatim into the remote clone's `.git/config` in step 4, so the credential ends up live on the target Mac too. Prefer an SSH remote, or a credential helper that doesn't embed the token in the URL. (Step 4's base64 encoding is not a confidentiality measure for this value — it only prevents argv re-tokenization/injection. A trivially-decodable token is still visible in the remote host's `ps` output during the mirror.)
 
+### Check the target launcher before publishing
+
+On managed hosts this procedure needs a verified supervisor that keeps the
+agent and its assigned output under admission for the entire tmux session.
+An SSH bootstrap that exits immediately cannot own that reservation. If the
+target lacks a session supervisor or cannot admit required nested work,
+defer the mirror before pushing, cloning or launching. Never synthesize
+managed-run markers. A directory resolver cannot substitute for admission.
+
 ### 2. Push the branch
 
 Set `target_model` and `target_effort` from the verified source session or operator selection. Use Pi’s provider-qualified ID and thinking level. Probe the Mac launcher with those settings before releasing the source or publishing. Include both settings in any standalone gateway handoff. Check the effective session settings again after launch or resume. Keep the source owner if the target cannot preserve them.
@@ -128,13 +137,13 @@ if [ -z "$CONTEXT" ]; then
   exit 1
 fi
 
-# Verify independent command support before this step. If the agent itself
-# requires admission and this launcher cannot provide it, defer dispatch.
-# Resolving a checkout directory does not admit a producer.
-# Scratch is the only mirror destination. `diskm scratch-dir` performs the
-# host-specific volume, availability, and admission checks. Keep the checkout
-# and the agent's generated output in separate paths. A resolver failure is
-# fatal; do not fall back to HOME or /tmp.
+# Only enter this block from the verified, session-lifetime supervisor.
+[ "${DISKM_MANAGED_RUN:-}" = 1 ] && [ -n "${OUTPUT_ROOT:-}" ] && [ -d "$OUTPUT_ROOT" ] || {
+  echo "FAILED:$REL_PATH — managed session required" >&2
+  exit 75
+}
+# The resolver checks the mount and selects a directory. It does not admit jobs.
+# Never fall back to HOME or system temp.
 SCRATCH_ROOT="$(diskm scratch-dir 2>/dev/null)" || {
   echo "FAILED:$REL_PATH — canonical Scratch resolver failed; refusing HOME/tmp fallback" >&2
   exit 75
@@ -150,14 +159,14 @@ SCRATCH_ROOT="$(diskm scratch-dir 2>/dev/null)" || {
 MIRROR_KEY=$(printf '%s' "$REL_PATH" | cksum | cut -d' ' -f1)
 BRANCH_KEY=$(printf '%s' "$BRANCH" | cksum | cut -d' ' -f1)
 OUTPUT_SUBPATH="mirror-output/$MIRROR_KEY/$BRANCH_KEY"
-OUTPUT_ROOT="$(diskm scratch-dir "$OUTPUT_SUBPATH" 2>/dev/null)" || {
-  echo "FAILED:$REL_PATH — canonical Scratch output allocation failed" >&2
+LOCK_ROOT="$(diskm scratch-dir "$OUTPUT_SUBPATH" 2>/dev/null)" || {
+  echo "FAILED:$REL_PATH — cannot resolve the mirror lock directory" >&2
   exit 75
 }
 # Serialize cooperative bootstraps for this repository/branch without a new
-# lock file. The existing Scratch output directory is the lock inode; fd 9 is
+# lock file. The shared Scratch lock directory is the lock inode; fd 9 is
 # held through session preflight, Git mutation, and tmux creation.
-exec 9<"$OUTPUT_ROOT" || {
+exec 9<"$LOCK_ROOT" || {
   echo "FAILED:$REL_PATH — cannot open Scratch coordination directory" >&2
   exit 75
 }
@@ -207,6 +216,7 @@ if tmux has-session -t "=$SESSION" 2>/dev/null; then
     echo "FAILED:$SESSION — active checkout SHA $SESSION_HEAD differs from intended source $INTENDED_SHA; preserving it" >&2
     exit 75
   }
+  [ "$(tmux show-option -qv -t "=$SESSION" @mirror-output-root)" = "$OUTPUT_ROOT" ] || exit 75
   echo "RESUMED:$SESSION:$TARGET:$OUTPUT_ROOT:$SESSION_HEAD"
   exit 0
 fi
@@ -231,7 +241,7 @@ HOST_BASH_ENV=${BASH_ENV:-}
 # Launch command for the caller's own CLI (see step 1: no hardcoded default).
 # Keep the host's TMPDIR unchanged. Codex shell calls must use login:false:
 # login Bash reads ~/.bash_profile after/instead of BASH_ENV and resets output.
-LAUNCH_ENV=(env "DISKM_SCRATCH=$SCRATCH_ROOT" "CLAUDE_CODE_TMPDIR=$OUTPUT_ROOT" "PYTEST_DEBUG_TEMPROOT=$OUTPUT_ROOT" "BASH_ENV=$SCOPED_BASH_ENV")
+LAUNCH_ENV=(env "OUTPUT_ROOT=$OUTPUT_ROOT" "DISKM_SCRATCH=$SCRATCH_ROOT" "CLAUDE_CODE_TMPDIR=$OUTPUT_ROOT" "PYTEST_DEBUG_TEMPROOT=$OUTPUT_ROOT" "BASH_ENV=$SCOPED_BASH_ENV")
 case "$AGENT_CLI" in
   claude) LAUNCH=("${LAUNCH_ENV[@]}" claude --dangerously-skip-permissions --model "${MODEL_ARG#x}" --effort "${EFFORT_ARG#x}" -- "$CONTEXT") ;;
   pi)     LAUNCH=("${LAUNCH_ENV[@]}" pi --model "${MODEL_ARG#x}" --thinking "${EFFORT_ARG#x}" -- "Caller handoff context: $CONTEXT") ;;
@@ -331,7 +341,7 @@ else
   # call) so a session that dies immediately — missing `claude` binary,
   # PATH not resolving it under a non-login tmux shell, a crash — leaves a
   # dead-but-inspectable pane instead of vanishing outright.
-tmux new-session -d -s "$SESSION" -c "$TARGET" "${LAUNCH[@]}" \; set-option -t "$SESSION" remain-on-exit on 9>&-
+tmux new-session -d -s "$SESSION" -c "$TARGET" "${LAUNCH[@]}" \; set-option -t "$SESSION" @mirror-output-root "$OUTPUT_ROOT" \; set-option -t "$SESSION" remain-on-exit on 9>&-
   # Poll for the trust dialog and accept it with fixed navigation keys
   # (Down, Enter) — never $CONTEXT — so this carries none of the
   # injection risk the original send-keys-typed-$CONTEXT bug had. This

@@ -245,10 +245,8 @@ git() {
     -p TasksMax=256 -p OOMPolicy=kill "$GIT_BIN" "$@" 9>&-
 }
 
-# Scratch is the only mirror destination. `diskm scratch-dir` performs the
-# host-specific volume, availability, and admission checks. Keep the checkout
-# and the agent's generated output in separate paths. A resolver failure is
-# fatal; do not fall back to HOME or /tmp.
+# The resolver checks the mount and selects a directory. It does not admit jobs.
+# Never fall back to HOME or system temp.
 SCRATCH_ROOT="$(diskm scratch-dir 2>/dev/null)" || {
   echo "FAILED:$REL_PATH — canonical Scratch resolver failed; refusing HOME/tmp fallback" >&2
   exit 75
