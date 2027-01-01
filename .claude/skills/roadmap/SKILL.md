@@ -68,6 +68,20 @@ on the GitHub URL even if authentication blocks rendering; never substitute a
 local file, rendered copy, localhost page or other non-GitHub destination.
 Outside cmux, skip this UI step and return the GitHub link normally.
 
+## Email the board (every run)
+
+After the board is pushed and verified, email it to the user on every `/roadmap`
+run, including an update to an existing board (user directive, 2026-12-27: "lets
+have roadmap always email me"). Send it with the host's authorized mail CLI
+(`gog gmail send`; see [gmail](../gmail/SKILL.md)) from the user's own signed-in
+account to the user's own address, and to no one else. Subject: the board title
+and the measured Pacific time. Body: the TLDR and the `What changes for the user`
+table as plain text, then the branch URL and the commit-pinned URL; attach the
+board Markdown file. Report the sent message ID beside the board URL.
+
+A missing mail route never blocks publication: say in the report that the email
+was not sent and why. An email never replaces the pushed board.
+
 ## Output document
 
 Path convention: `${ROADMAP_DIR:-$HOME/roadmap}/pr-inflight-<task-slug>-YYYY-MM-DD.md`.
