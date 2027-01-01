@@ -272,12 +272,15 @@ once per distinct account and verify each resumed session from its transcript, n
 3. **Per lane, in worktree order:** capture the pre-restart process/session identity; `ctrl+c` x2; confirm the
    shell prompt; cancel any CSI-u residue with `ctrl+c` and confirm a clean prompt before typing. Read that pane's
    own `codex resume <uuid>` hint; dispatch that exact id (never `codexc`), checking both `cmux send` and Enter
-   exit codes. Before sending `continue` or accepting a goal dialog, verify a new PID, the same session id and the requested Codex account.
+   exit codes. Before sending `continue`, verify a new PID, the same session id and the requested Codex account. If a
+   `Resume goal / Leave paused` dialog appears, choose **Leave paused**.
    On a failed, missing, or mismatched check, send nothing further and report unverified.
 4. After sending `continue`, require a new non-timer transcript/session event to report progress. Take the
    two-sample full-buffer captures required by `cmux-steer`; a changed screen alone is not proof of recovery.
 5. Report each lane's UUID, process/session verification, transcript progress evidence, and any remaining wall
    as unverified unless independently confirmed at the account level.
+6. For each lane with an authorized goal, run `/goal resume` in that verified session after the step 3 checks and
+   step 4 progress check pass. Skip resuming any lane that failed a check, as in manual step 5.
 
 A resumed lane that immediately re-prints the wall on its next long turn is a genuine wall, not a bad resume:
 stop that lane and report the reset time rather than looping the restart.
