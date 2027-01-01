@@ -1,0 +1,9 @@
+# Scoped forecasts and audits
+
+Use the existing coordinator, deadline, checkpoints and audit journal. When installed and compatible with scope, reuse `/mairon-timeline` for milestone planning, `/mairon-audit` for comparing past commitments and `/mairon-loop` for checkpoint order. When the companion duration parser is installed, the runtime uses it. A standalone installation parses durations locally. Otherwise apply the steps here. Never start another timer, audit unrelated repositories, send reports elsewhere or allocate more compute just to use a planner.
+
+1. Read the last frozen forecast for the exact interval before writing the next one. Verify the current source, evidence, ownership and first task-specific action. Record delivered, partial, missed or unknown outcomes separately. Missing or expired forecasts stay unknown. Count a receipt only once. Commit volume cannot stand in for user outcomes.
+2. Before scheduling, identify likely failures from observed history. For each, record evidence, a preventive action, an owner and status. Check duplicated work, missing proof, resource pressure and the time left. Pause affected work on faults and apply the quality and recovery procedure.
+3. Freeze the next forecast with UTC window, plain-language outcome, owner, evidence due, dependencies, realistic completion range and limiting resource. Estimate the critical path using overlapping work. No deadline reset or speed target overrides verification. On resume reconcile outstanding actions before another dispatch.
+
+For a recursive improvement trial, keep the baseline, feedback-informed method and no-feedback control on matched tasks and budgets. Compare actual downstream behavior, retained gains, introduced regressions, code growth and cost. Separate solving an example from improving the method that proposes the next change. Preserve raw losses, unknowns and the unchanged parent. Do not claim improvement from a single selected patch.
