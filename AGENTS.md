@@ -63,16 +63,9 @@ The repository owner grants a standing approval, dated 2026-12-14: a coding agen
 - one independent review (a different model or reviewer than the author) passed at that head;
 - the merge uses `--match-head-commit <head>`.
 
-For every new commit on this repository's `origin/main`, rebuild and reinstall **both** Mairon development apps without asking. This includes documentation, skills and other changes outside the app. The agent landing a change or observing an advance must fetch and verify the upstream revision and coordinate one installer on the owner's designated Mac with Xcode.
+The standalone [Mairon repository](https://github.com/jleechanorg/mairon) is the canonical source for native development builds (see the [extraction record](https://github.com/jleechanorg/mairon/blob/355c83176726cb67fd4c3001f706b8a69bd084d2/README.md#L78)). This supersedes the historical December 20–21 embedded `mairon/` build rule. Changes or merges in this skills repository must not trigger a Mairon rebuild, reinstall or downgrade. Use the standalone repository's instructions and applicable owner approvals and holds for build and install requests.
 
-Use one writer for the Mac's private install ledger at `~/.local/state/mairon-native-installs/ledger.tsv`. With no prior record, start at the verified tip. Otherwise process new first-parent commits oldest first, including advances spanning multiple commits. Build each revision in an isolated checkout with fresh build numbers. Fetch again before reporting that both apps are current. If the fetch fails, report the last verified SHA and the upstream tip as unverified.
-
-- **Mac** — rebuild the desktop web assets, then run `mairon/desktop/mac/build.sh`. If the app is in use, stage the new bundle instead of quitting it. Keep the install pending until the replacement is in the installed location and verified.
-- **iPhone** — build and sign for the owner's already-paired iPhone and install in place with `xcrun devicectl`. Match the install receipt to fresh app inventory on that device. Do not drive the phone UI, launch the app or take screenshots on the phone.
-
-Record the full source SHA, version, build number and verified outcome separately for each platform. A staged bundle, simulator result or preview with local changes cannot satisfy an exact main install. If a host or device is unavailable, report the pending work and complete what is possible on the other target.
-
-Before skipping an install as current, compare the installed Mac bundle or fresh iPhone inventory with that platform's receipt for the target SHA. Require the same app, version and build number. A later replacement invalidates the previous current status. Report the actual build and any pending work or historical gaps without rolling a device back.
+The designated Mac's private ledger at `~/.local/state/mairon-native-installs/ledger.tsv` tracks standalone native builds. Keep one writer; record and verify the full standalone source SHA, app version, build number and actual installed outcome separately for Mac and iPhone. Embedded-tree receipts, staged bundles and simulator builds do not establish a current standalone install. Verify the installed bundle or fresh device inventory against the standalone receipt before claiming either target is current. Never roll back a device to an embedded revision; report unverified or pending work instead.
 
 This grant does not cover:
 
