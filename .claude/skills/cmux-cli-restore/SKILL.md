@@ -73,8 +73,9 @@ Nothing is lost and nothing starts over. Verified on 9 Codex lanes at once: each
    exit codes too; a swallowed send failure must not be reported as success.
    Then confirm the *session* is live from its transcript or session record. A fresh mtime alone, a timer, spinner,
    banner, or changed screen does not prove progress; require a new non-timer transcript/session event. If that
-   evidence is unavailable, report the resume as unverified. After the process, session, and account checks pass,
-   run `/goal resume` in the same session to resume the authorized goal.
+   evidence is unavailable, report the resume as unverified. After the process and session checks pass—and the
+   requested-account check passes for an account-specific restore—run `/goal resume` in the same session only
+   for an authorized goal. Otherwise, leave the goal paused.
    Codex: newest `~/.codex/sessions/**/rollout-*<uuid>*.jsonl`. pi: `~/.pi/agent/sessions/*/*.jsonl`.
 
 ## Codex account identity when restoring a lane
@@ -118,7 +119,7 @@ A restart re-hits the Codex wall, so continue the work on Claude instead. Per su
 4. `cmux send ... "/hr resume the work Codex session <id from step 0> was doing in this worktree; it stopped at the usage limit; continue until done."` then `send-key enter`. Where `/hr` is not installed, brief the new lane to read the worktree's `nextsteps`/bead state and the git log instead.
 5. Verify a spinner line (`✻ Thinking… (12s`) within ~60 s, via two captures. A Claude lane that ends its first turn with a recap and "needs MERGE APPROVED" is not stuck: send once, "do not stop at a recap; continue every step that does not need a user-only gate (merge approval, credentials, spend)".
 
-Other Codex traps seen in the same run: a `Hooks need review` menu (`1. Review hooks / 2. Trust all / 3. Continue without trusting`) — pick **3** (`cmux send ... "3"` selects immediately); never choose "Trust all" for the user. A `Resume goal / Leave paused` menu: choose **Leave paused** until step 5 verifies session and account.
+Other Codex traps seen in the same run: a `Hooks need review` menu (`1. Review hooks / 2. Trust all / 3. Continue without trusting`) — pick **3** (`cmux send ... "3"` selects immediately); never choose "Trust all" for the user. A `Resume goal / Leave paused` menu: choose **Leave paused** until step 5 verifies the session and, for an account-specific restore, the requested account.
 
 ## Swap a usage-limited Claude lane to Gemini (agy) — verified 2026-10-27, 20 lanes
 
@@ -246,7 +247,7 @@ Different problem: the process is gone, so there is nothing to ctrl-c. Recreate 
 ## Automation
 
 `scripts/cmux-cli-restore.sh` automates restart and process checks for one surface, but does not verify the requested account.
-It may accept a `Resume goal` dialog before that check, so do not use it for a restore with an authorized goal; follow steps 4-5 manually and run `/goal resume` only after they pass. The script supports `--dry-run` (report the CLI
+It may accept a `Resume goal` dialog, so do not use it for any restore with a paused goal or an unknown goal state. Follow steps 4-5 manually, choose **Leave paused**, and run `/goal resume` only for an authorized goal after the checks pass; otherwise leave the goal paused. The script supports `--dry-run` (report the CLI
 and the plan, touch nothing) and `--list-above-p1` (enumerate in-scope terminal surfaces with their CLI
 and last session-write age, so you can pick the wedged ones instead of restarting everything).
 
@@ -272,15 +273,17 @@ once per distinct account and verify each resumed session from its transcript, n
 3. **Per lane, in worktree order:** capture the pre-restart process/session identity; `ctrl+c` x2; confirm the
    shell prompt; cancel any CSI-u residue with `ctrl+c` and confirm a clean prompt before typing. Read that pane's
    own `codex resume <uuid>` hint; dispatch that exact id (never `codexc`), checking both `cmux send` and Enter
-   exit codes. Before sending `continue`, verify a new PID, the same session id and the requested Codex account. If a
-   `Resume goal / Leave paused` dialog appears, choose **Leave paused**.
-   On a failed, missing, or mismatched check, send nothing further and report unverified.
+   exit codes. Before sending `continue`, verify a new PID and the same session id; if this is an account-specific
+   restore, also verify the requested Codex account. If a `Resume goal / Leave paused` dialog appears, choose
+   **Leave paused**.
+   On a failed, missing, or mismatched required check, send nothing further and report unverified.
 4. After sending `continue`, require a new non-timer transcript/session event to report progress. Take the
    two-sample full-buffer captures required by `cmux-steer`; a changed screen alone is not proof of recovery.
 5. Report each lane's UUID, process/session verification, transcript progress evidence, and any remaining wall
    as unverified unless independently confirmed at the account level.
 6. For each lane with an authorized goal, run `/goal resume` in that verified session after the step 3 checks and
-   step 4 progress check pass. Skip resuming any lane that failed a check, as in manual step 5.
+   step 4 progress check pass. For account-specific restores, the requested account must match. Leave any
+   unauthorized or unverified goal paused, as in manual step 5.
 
 A resumed lane that immediately re-prints the wall on its next long turn is a genuine wall, not a bad resume:
 stop that lane and report the reset time rather than looping the restart.
