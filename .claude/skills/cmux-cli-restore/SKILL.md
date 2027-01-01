@@ -63,8 +63,8 @@ Nothing is lost and nothing starts over. Verified on 9 Codex lanes at once: each
    ps -Ao tty,pid,etime,command | awk '$1=="ttysNNN" && /codex resume|claude/'
    ```
    Snapshot the pids before the restart and require one that was not there, **and** require the resumed
-   conversation to be the same id (a `--last` resume into a different session exits 10). **Only after
-   that check passes** may a `Resume goal` dialog be accepted — a wrong or unknown session must never
+   conversation to be the same id (a `--last` resume into a different session exits 10). Choose **Leave paused** if prompted.
+   Verify the requested account in `/status` → Session before resuming any authorized goal — a wrong or unknown session must never
    reach the point where the lane begins work: an old process that
    survived is **not** a restart, and `bash: 5ucodexc: command not found` leaves exactly that
    situation (the old TUI still running while your command never ran). Check the `send` and `Enter`
@@ -115,7 +115,7 @@ A restart re-hits the Codex wall, so continue the work on Claude instead. Per su
 4. `cmux send ... "/hr resume the work Codex session <id from step 0> was doing in this worktree; it stopped at the usage limit; continue until done."` then `send-key enter`. Where `/hr` is not installed, brief the new lane to read the worktree's `nextsteps`/bead state and the git log instead.
 5. Verify a spinner line (`✻ Thinking… (12s`) within ~60 s, via two captures. A Claude lane that ends its first turn with a recap and "needs MERGE APPROVED" is not stuck: send once, "do not stop at a recap; continue every step that does not need a user-only gate (merge approval, credentials, spend)".
 
-Other Codex traps seen in the same run: a `Hooks need review` menu (`1. Review hooks / 2. Trust all / 3. Continue without trusting`) — pick **3** (`cmux send ... "3"` selects immediately); never choose "Trust all" for the user. A `Resume goal / Leave paused` menu: Enter resumes (only after the session id check in Procedure step 5).
+Other Codex traps seen in the same run: a `Hooks need review` menu (`1. Review hooks / 2. Trust all / 3. Continue without trusting`) — pick **3** (`cmux send ... "3"` selects immediately); never choose "Trust all" for the user. A `Resume goal / Leave paused` menu: choose **Leave paused** until step 5 verifies session and account.
 
 ## Swap a usage-limited Claude lane to Gemini (agy) — verified 2026-10-27, 20 lanes
 
@@ -206,7 +206,7 @@ Different problem: the process is gone, so there is nothing to ctrl-c. Recreate 
    account usage limit; other failures or missing replies are inconclusive. Three clean replies mean quota is
    available to the probed account. Verify each tab separately. Three confirmed limit failures mean a genuine account
    wall; stop and report the reset time. Any other result is inconclusive, so do not infer quota state from it.
-   Do not dispatch one `codex exec` fan-out per lane to test this; one probe answers it fleet-wide.
+   Run the three probes once per distinct account, then verify account identity in each tab.
 3. **CSI-u garbage.** See step 3. Symptom: `bash: 9: command not found`, `bash: 5ucodexc: command not
    found`. The cause is the terminal still encoding keys as `ESC [ code ; mods u`; `ctrl+c` on the
    shell line is the cheap fix, `printf '\x1b[<u'` pops the mode, and `reset` is the sledgehammer.
@@ -260,7 +260,7 @@ verifies the restart at the process level before reporting success.
 ### Fleet recovery (many wedged lanes at once) — measured on 14 lanes, 2026-11-04
 
 Recover lanes on distinct worktrees in parallel; serialize lanes that share a worktree (trap 6). Settle quota
-once for the fleet and verify each resumed session from its transcript, not a screen diff or timer.
+once per distinct account and verify each resumed session from its transcript, not a screen diff or timer.
 
 1. **Settle quota first** (trap 2): three probes. Do not touch 14 lanes on a wall a restart cannot clear.
 2. **Enumerate generations fresh** (trap 12) and identify each lane by its own full capture and process/session
@@ -268,7 +268,7 @@ once for the fleet and verify each resumed session from its transcript, not a sc
 3. **Per lane, in worktree order:** capture the pre-restart process/session identity; `ctrl+c` x2; confirm the
    shell prompt; cancel any CSI-u residue with `ctrl+c` and confirm a clean prompt before typing. Read that pane's
    own `codex resume <uuid>` hint; dispatch that exact id (never `codexc`), checking both `cmux send` and Enter
-   exit codes. Before sending `continue` or accepting a goal dialog, verify a new PID and the same session id.
+   exit codes. Before sending `continue` or accepting a goal dialog, verify a new PID, the same session id and the requested Codex account.
    On a failed, missing, or mismatched check, send nothing further and report unverified.
 4. After sending `continue`, require a new non-timer transcript/session event to report progress. Take the
    two-sample full-buffer captures required by `cmux-steer`; a changed screen alone is not proof of recovery.
