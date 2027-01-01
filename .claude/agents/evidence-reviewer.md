@@ -57,6 +57,7 @@ overlay paths, artifact-level citations, integrity coverage, actual visual
 observations where applicable, and explicit proves/does-not-prove boundaries.
 Record missing content or capability precisely and withhold the affected approval.
 Never turn an observed acceptance violation into a limitation or nonblocking
-finding. Return findings to the caller; the authorized owner handles corrections
+finding; judge a model-behaviour criterion with a pre-declared pass rate under
+evidence-review § 9. Return findings to the caller; the authorized owner handles corrections
 and publication separately. Independent code/advice quorum and separate user,
 security and merge authority remain unchanged.

@@ -40,7 +40,9 @@ owner requirements, not a whole-repository semantic dump to restamp unchanged
 proof. This scope boundary does not waive real-service, auth, provider, BQ,
 source/provenance, visual or integrity gates, independent code/advice quorum, or
 separate user/merge authority. An observed acceptance violation remains FAIL,
-never a limitation or nonblocking P1.
+never a limitation or nonblocking P1; a model-behaviour criterion with a
+pre-declared pass rate is judged under
+[§ 9](#9-observed-acceptance-violations).
 
 For every claim being reviewed, directly open and inspect **all available
 claim-scoped raw evidence content and source records**, including failed and
@@ -246,7 +248,7 @@ Directions may live in the PR, a checked-in document, an access-controlled evide
 - [ ] **Traceback Code Alignment**: A cited `file:line` in a stack trace MUST match the exact source code AST at that line. Synthetic line numbers or non-matching code → **FAIL**.
 - [ ] **No Paraphrased / Synthesized Payloads**: Reject evidence files produced by custom scripts that build payload dictionaries or text strings in memory. Use the untrimmed raw trace from the active repository’s evidence producer, backed by SHA-256 hashes. Resolve the trace path from the repository’s evidence policy or the run’s manifest, not a fixed filename.
 - [ ] **Checksum Recomputation (Gate D)**: Recompute `sha256sum` for all evidence files in the bundle (check 1). Compare with the recorded SHA-256 digests in the bundle’s manifest or linked receipt. Missing digests leave integrity unverified; a mismatch → **FAIL**.
-- [ ] **GREEN Payload Shape Verification (Gate F)**: Inspect the actual GREEN response payload. It MUST demonstrate the positive feature/fix behavior and MUST NOT be empty or substitute filler for the required output. Judge wrong shapes and placeholders against the repository’s documented output contract and the case’s acceptance criteria, not a global phrase blacklist. A GREEN payload that reproduces the defect or disproves its own fix → **FAIL**.
+- [ ] **GREEN Payload Shape Verification (Gate F)**: Inspect the actual GREEN response payload. It MUST demonstrate the positive feature/fix behavior and MUST NOT be empty or substitute filler for the required output. Judge wrong shapes and placeholders against the repository’s documented output contract and the case’s acceptance criteria, not a global phrase blacklist. A GREEN payload that reproduces the defect or disproves its own fix → **FAIL**; for a model-quality criterion with a pre-declared pass rate, judge the set under [check 9](#9-observed-acceptance-violations).
 - [ ] **Test Traffic Classification (Gate G)**: Apply the active repository’s documented test-traffic identifiers and corroborate flags with trusted identity, run provenance, or fixture records. Account for test runs that use a real user identity. Synthetic traffic labeled as production → **FAIL**.
 
 **Report & Bead-Close Discipline (Bead rev-siiir)** — provenance: on one mission, three consecutive completion reports asserted numbers the cited artifact contradicted, and two P0 beads were each closed twice against acceptance criteria written plainly in their own bodies:
@@ -278,6 +280,7 @@ Before PASS, list every forbidden-state observation in the raw artifacts (reques
 
 - [ ] An observation either one forbids → **FAIL**. It may not be moved to Does NOT Prove, `limits`, a follow-up bead or a P1 "wording" item, and narrowing the claim (e.g. "protected endpoints only", "no zero-network claim") does not clear it. Exits: a code fix with fresh evidence, or the user accepting that exact behavior in a live message.
 - [ ] A benign label (transport-only, warmup, best-effort, no content) is not a waiver: the disclosure and acceptance govern, not the payload.
+- [ ] **Model behaviour by rate** (the one exception to the first check above): when a quality criterion concerns sampled model output, judge the measured rate against the pass rate the spec or PR record declared before any result for it was seen, with a baseline where the criterion is comparative. Report every run with counts, denominators, missing observations and every counterexample. A failing sample within the declared rate is not by itself FAIL; missing the rate → **FAIL**. The rate never applies to deterministic criteria, to any safety, security, privacy or consent failure (including one in model output), or to behaviour the user's acceptance or the UI disclosure says must never happen.
 - [ ] Reviewer prompts must not carry the author's classification of the observation; the reviewer judges it from the raw artifact.
 
 Example: if a warm-up request fires while consent is off under a dialog saying "Nothing is sent until you allow it", neither filing it as a nonblocking follow-up nor handing the reviewer a "transport-only" assessment allows PASS, and no video bundle passes without an independent AI review of the frames.
