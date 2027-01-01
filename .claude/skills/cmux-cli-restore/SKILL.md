@@ -74,6 +74,19 @@ Nothing is lost and nothing starts over. Verified on 9 Codex lanes at once: each
    evidence is unavailable, report the resume as unverified.
    Codex: newest `~/.codex/sessions/**/rollout-*<uuid>*.jsonl`. pi: `~/.pi/agent/sessions/*/*.jsonl`.
 
+## Codex account identity when restoring a lane
+
+Restoring a session uses the currently selected Codex account. Check identity and quota once before
+restarting multiple lanes. Never infer either from an old pane banner.
+
+1. Run `codex-auth list` and verify the selected registered account. If the operator authorized another registered account, set `email` to that exact address and run `codex-auth switch "$email"`. If `codex-auth` is unavailable, use `codex login` for the requested account. Never print or copy auth files or tokens.
+2. Confirm the active account independently with Codex app-server `account/read`, then read `account/rateLimits/read`. Use the result to distinguish a usable account from a wall.
+3. Run the three small `codex exec` probes in Trap 2. Three exact successful replies confirm the selected account can start work; three explicit usage-limit failures confirm its wall. Other results are inconclusive.
+4. For each idle eligible surface, preserve its exact session UUID and old PID, then resume that UUID. Require a new PID, matching session id, and a new non-timer event in that session transcript.
+5. In the resumed Codex surface, use `/status` and inspect **Session → Account**. Confirm it matches the authorized registered account. A successful probe from another process does not prove the surface is using it.
+
+Leave active jobs, dialogs, and shared-worktree writers alone. A usage wall can be cleared by a verified account switch only when the operator authorized the target account. Otherwise keep the session and report the account wall.
+
 ## What a restart does NOT fix
 
 Report these instead of restarting, because a restart only re-hits the same wall:
