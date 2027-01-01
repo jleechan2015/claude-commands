@@ -54,9 +54,9 @@ Nothing is lost and nothing starts over. Verified on 9 Codex lanes at once: each
    cmux send --force --workspace <ws> --surface <sf> "codex resume <uuid>"
    cmux send-key --force --workspace <ws> --surface <sf> enter
    ```
-   **Do not accept a goal dialog here.** A Codex resume can open `1. Resume goal` / `2. Leave paused`,
-   and pressing Enter lets the lane start work immediately. Acceptance happens only in step 5, after the
-   resumed conversation has been proven to be the right one.
+   **Do not resume a goal here.** A Codex resume can open `1. Resume goal` / `2. Leave paused`;
+   choose **Leave paused**. `/goal resume` is the action that resumes the goal, and it belongs after
+   the checks in step 5.
 
 5. **Verify from the process, not the screen — and require a NEW pid.**
    ```bash
@@ -64,14 +64,16 @@ Nothing is lost and nothing starts over. Verified on 9 Codex lanes at once: each
    ```
    Snapshot the pids before the restart and require one that was not there, **and** require the resumed
    conversation to be the same id (a `--last` resume into a different session exits 10). Choose **Leave paused** if prompted.
-   Verify the requested account in `/status` → Session before resuming any authorized goal — a wrong or unknown session must never
+   Verify the requested account in `/status` → Session before resuming any authorized goal. This account check is required by
+   PR #1195, “Verify the Codex account in each restored cmux tab.” A wrong or unknown session must never
    reach the point where the lane begins work: an old process that
    survived is **not** a restart, and `bash: 5ucodexc: command not found` leaves exactly that
    situation (the old TUI still running while your command never ran). Check the `send` and `Enter`
    exit codes too; a swallowed send failure must not be reported as success.
    Then confirm the *session* is live from its transcript or session record. A fresh mtime alone, a timer, spinner,
    banner, or changed screen does not prove progress; require a new non-timer transcript/session event. If that
-   evidence is unavailable, report the resume as unverified.
+   evidence is unavailable, report the resume as unverified. After the process, session, and account checks pass,
+   run `/goal resume` in the same session to resume the authorized goal.
    Codex: newest `~/.codex/sessions/**/rollout-*<uuid>*.jsonl`. pi: `~/.pi/agent/sessions/*/*.jsonl`.
 
 ## Codex account identity when restoring a lane
@@ -242,7 +244,8 @@ Different problem: the process is gone, so there is nothing to ctrl-c. Recreate 
 
 ## Automation
 
-`scripts/cmux-cli-restore.sh` does steps 2-5 for one surface, and supports `--dry-run` (report the CLI
+`scripts/cmux-cli-restore.sh` automates restart and process checks for one surface, but does not verify the requested account.
+It may accept a `Resume goal` dialog before that check, so do not use it for a restore with an authorized goal; follow steps 4-5 manually and run `/goal resume` only after they pass. The script supports `--dry-run` (report the CLI
 and the plan, touch nothing) and `--list-above-p1` (enumerate in-scope terminal surfaces with their CLI
 and last session-write age, so you can pick the wedged ones instead of restarting everything).
 
@@ -255,7 +258,7 @@ scripts/cmux-cli-restore.sh --workspace workspace:1000120002 --surface surface:1
 The script does not do step 2's live-state check (full scrollback plus two captures 20-30 s apart): run that preflight yourself before any non-`--dry-run` invocation, and never run it on a surface you have not confirmed is wedged.
 
 The script refuses to type into a surface whose prompt line still contains CSI-u residue, and it
-verifies the restart at the process level before reporting success.
+verifies the restart at the process level before reporting success. These checks do not establish account identity.
 
 ### Fleet recovery (many wedged lanes at once) — measured on 14 lanes, 2026-11-04
 
