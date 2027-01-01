@@ -4,6 +4,8 @@
 
 It is the Codex counterpart to [`claudea`](../.claude/scripts/claudea.sh) and pairs with the [`/codexa-bench`](../.claude/skills/codexa-bench/SKILL.md) skill for comparing clean vs. customized runs.
 
+To keep a follow-up editable while Codex works, see [Disable Tab queueing](codex-tab-queue.md).
+
 ## Prerequisites
 
 - `codex` CLI installed and signed in (`codex login`, creating `~/.codex/auth.json` and `~/.codex/config.toml`).
