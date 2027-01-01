@@ -76,16 +76,21 @@ Nothing is lost and nothing starts over. Verified on 9 Codex lanes at once: each
 
 ## Codex account identity when restoring a lane
 
-Restoring a session uses the currently selected Codex account. Check identity and quota once before
-restarting multiple lanes. Never infer either from an old pane banner.
+A running CLI can retain its previous account after the default changes. Check once per
+distinct Codex home and shell profile. Preserve active jobs, drafts, dialogs and holds.
 
-1. Run `codex-auth list` and verify the selected registered account. If the operator authorized another registered account, set `email` to that exact address and run `codex-auth switch "$email"`. If `codex-auth` is unavailable, use `codex login` for the requested account. Never print or copy auth files or tokens.
-2. Confirm the active account independently with Codex app-server `account/read`, then read `account/rateLimits/read`. Use the result to distinguish a usable account from a wall.
-3. Run the three small `codex exec` probes in Trap 2. Three exact successful replies confirm the selected account can start work; three explicit usage-limit failures confirm its wall. Other results are inconclusive.
-4. For each idle eligible surface, preserve its exact session UUID and old PID, then resume that UUID. Require a new PID, matching session id, and a new non-timer event in that session transcript.
-5. In the resumed Codex surface, use `/status` and inspect **Session → Account**. Confirm it matches the authorized registered account. A successful probe from another process does not prove the surface is using it.
-
-Leave active jobs, dialogs, and shared-worktree writers alone. A usage wall can be cleared by a verified account switch only when the operator authorized the target account. Otherwise keep the session and report the account wall.
+1. If installed, run `codex-auth list`. When the selected account differs and the operator
+   authorized the switch, set `email` to the exact registered address and run
+   `codex-auth switch "$email"`. Without this optional manager, use `codex login` for the
+   authorized account. Never inspect or copy token files.
+2. In the same environment, initialize `codex app-server` and request `account/read`
+   with `{"refreshToken":false}`, then `account/rateLimits/read` with `{}`. Compare the
+   returned email to the requested address. Check quota using the three probes in Trap 2.
+3. Pilot one verified idle tab. Record its PID and conversation UUID, then use
+   `codex resume <uuid>` with the original permission flags. Verify the new PID and UUID.
+   Open `/status`, select **Session → Account**, and check the address before resuming work.
+   Verify a fresh non-timer transcript event. Repeat per eligible tab. Report active tabs
+   awaiting safe handoff and any mismatches separately. A probe only proves its own process.
 
 ## What a restart does NOT fix
 
@@ -93,7 +98,7 @@ Report these instead of restarting, because a restart only re-hits the same wall
 
 | Wall | How it reads | Real unblock |
 |---|---|---|
-| Usage allowance spent | `You've hit your usage limit … try again at <date>` | wait for the reset, or **swap the lane**: Codex lane to Claude, Claude lane to Gemini (next two sections) |
+| Usage allowance spent | `You've hit your usage limit … try again at <date>` | check the authorized Codex account above, wait for reset, or **swap the lane**: Codex lane to Claude, Claude lane to Gemini (next two sections) |
 | Model at capacity | `Selected model is at capacity. Please try a different model.` | different model, or wait |
 | 429 retry exhaustion | `exceeded retry limit, last status: 429 Too Many Requests` | wait; a restart burns another retry |
 | 8-hour autonomy box | `autonomy rule requires a live human renewal` / `eight-hour authorization expired` | a live human renewal, not a restart |
@@ -199,7 +204,7 @@ Different problem: the process is gone, so there is nothing to ctrl-c. Recreate 
    Count a probe clean only when its exit status is 0 and its exact final reply is `P1`, `P2`, or `P3` as
    requested. Count a failure toward a genuine wall only when its nonzero exit and saved final reply confirm an
    account usage limit; other failures or missing replies are inconclusive. Three clean replies mean quota is
-   available and future-dated pane banners are stale. Three confirmed limit failures mean a genuine account
+   available to the probed account. Verify each tab separately. Three confirmed limit failures mean a genuine account
    wall; stop and report the reset time. Any other result is inconclusive, so do not infer quota state from it.
    Do not dispatch one `codex exec` fan-out per lane to test this; one probe answers it fleet-wide.
 3. **CSI-u garbage.** See step 3. Symptom: `bash: 9: command not found`, `bash: 5ucodexc: command not
