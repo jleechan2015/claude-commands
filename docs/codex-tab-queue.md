@@ -4,6 +4,9 @@ If you want to draft a follow-up while Codex is working, you can unbind **Tab**.
 The text stays editable even after the current turn ends. Press **Enter** when
 you want to send it.
 
+These examples assume the other keys use their defaults. If you remapped
+Submit, check which key sends a message before trying Tab.
+
 | Key while Codex is working | Default binding | With `queue = []` |
 | --- | --- | --- |
 | Tab | Queues the message for automatic submission after the turn ends | Leaves the draft in the composer |
@@ -31,6 +34,9 @@ When Codex is idle, Enter submits normally in both configurations.
 During a turn, type a short draft and press Tab. No queued follow-up should
 appear. Let the turn finish. The draft should still be editable. Clear it or
 press Enter to send it.
+
+If Tab still queues a message, check whether a launcher, profile, or project
+configuration overrides the binding in your user config.
 
 To restore the default, remove the `queue = []` line. If you had a custom
 binding, restore its previous value instead. Start a new session.
