@@ -109,13 +109,17 @@ Initial gate applicability follows the rules above. For a later delta, read the 
 1. **What pattern failed?** Give it a specific name, state the rule that should hold and explain how it was violated. Group current and prior findings by that mechanism. Compare the intervening diff to distinguish a regression from a newly exposed defect.
 2. **Where else can it happen?** Derive scope from the PR goal, full diff and affected behavior. Trace every relevant caller and implementation, including unchanged dependencies on those paths, alternate inputs, early returns, errors and recovery. List the paths examined and why each is affected or unaffected. A search for identical text cannot establish coverage.
 3. **What did we fix?** Predict the observable consequence on each affected path. Fix the shared cause and every remaining in-scope instance in one batch. If a repair introduced the problem, prefer removing or simplifying its cause over adding compensating logic. Remove obsolete workarounds where safe. Track unrelated findings separately. No speculative changes or expansion into unrelated systems.
-For **all drivers** (local and cloud-assistant alike), record a round-1
+For **all drivers** (local and cloud-assistant alike), record a
 `COVERAGE` caller and failure-class inventory in the PR record before the
 first review dispatch for any confirmed fix or behavior change: list every
 in-scope caller, input variant, and sibling instance traced (including
-unchanged code) and why examined unaffected paths are safe. Put that inventory
-and the driver's own passing class-wide check, with its command and result, in
-the review prompt; without both, do not dispatch the review. Reject example-only
+unchanged code) and why examined unaffected paths are safe. Before
+every review dispatch of such a change, the PR record must hold that inventory
+and the driver's own passing class-wide check for the head being sent, with its
+command and result; without both, do not dispatch. Never add them to a cold
+reviewer's prompt. If no command can exercise the class, record the trace and
+its result as the check. A change that fixes no defect and changes no behavior
+needs neither, and tracked nonblocking classes may stay open. Reject example-only
 patches that fix only one reported example while leaving sibling callers or
 instances open. Batch all confirmed local findings before pushing under
 [pr-driver-protocol](../pr-driver-protocol/SKILL.md).
