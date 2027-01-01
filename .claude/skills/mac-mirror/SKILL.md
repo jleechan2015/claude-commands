@@ -5,6 +5,15 @@ description: "Mirror the current git dir/worktree/branch onto a Mac and continue
 
 # Mac Mirror — hand this branch off to a Mac
 
+**Managed Mac launches are deferred.** This recipe starts a detached pane and
+returns from SSH. A reservation held by that bootstrap ends before the agent
+exits. Neither an environment marker nor a path proves continued admission.
+On managed targets stop before pushing, cloning, handing off or starting tmux.
+Do not use the procedure below, even inside an admitted SSH bootstrap.
+Resume managed mirroring only after a session-lifetime supervisor has been
+implemented and verified through agent exit. Use an already admitted peer
+for independent work when authorized.
+
 Companion to [linux-mirror](../linux-mirror/SKILL.md) (same flow, opposite direction). Unlike a plain SSH-steering skill, this mirrors the **current repo's committed state** onto the target Mac and resumes work there in a persistent tmux session.
 
 Before every handoff, follow
@@ -70,15 +79,6 @@ If `$BRANCH` is empty (detached HEAD) or `$DIRTY` is non-empty, stop and tell th
 
 If `$REMOTE_URL` is an HTTPS URL with an embedded credential (`https://<token>@host/...`), warn the user before continuing: that URL gets written verbatim into the remote clone's `.git/config` in step 4, so the credential ends up live on the target Mac too. Prefer an SSH remote, or a credential helper that doesn't embed the token in the URL. (Step 4's base64 encoding is not a confidentiality measure for this value — it only prevents argv re-tokenization/injection. A trivially-decodable token is still visible in the remote host's `ps` output during the mirror.)
 
-### Check the target launcher before publishing
-
-On managed hosts this procedure needs a verified supervisor that keeps the
-agent and its assigned output under admission for the entire tmux session.
-An SSH bootstrap that exits immediately cannot own that reservation. If the
-target lacks a session supervisor or cannot admit required nested work,
-defer the mirror before pushing, cloning or launching. Never synthesize
-managed-run markers. A directory resolver cannot substitute for admission.
-
 ### 2. Push the branch
 
 Set `target_model` and `target_effort` from the verified source session or operator selection. Use Pi’s provider-qualified ID and thinking level. Probe the Mac launcher with those settings before releasing the source or publishing. Include both settings in any standalone gateway handoff. Check the effective session settings again after launch or resume. Keep the source owner if the target cannot preserve them.
@@ -137,7 +137,7 @@ if [ -z "$CONTEXT" ]; then
   exit 1
 fi
 
-# Only enter this block from the verified, session-lifetime supervisor.
+# Reference only on managed hosts. This check cannot certify session lifetime.
 [ "${DISKM_MANAGED_RUN:-}" = 1 ] && [ -n "${OUTPUT_ROOT:-}" ] && [ -d "$OUTPUT_ROOT" ] || {
   echo "FAILED:$REL_PATH — managed session required" >&2
   exit 75
