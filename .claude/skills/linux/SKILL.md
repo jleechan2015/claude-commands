@@ -9,4 +9,4 @@ When reading this alias in the source repository rather than an installed
 canonical package root, resolve `../../../.claude/skills/linux-remote/SKILL.md`
 instead. Use the path appropriate to the inspected package location.
 
-For disposable build output, test scratch, and evidence bundles on Linux (`jeff-ubuntu`) and Mac, resolve paths dynamically via the canonical scratch skill [`~/.claude/skills/scratch-space/SKILL.md`](../scratch-space/SKILL.md) using `diskm scratch-new <repo-path> <purpose> --kind build|evidence` or `~/.claude/skills/scratch-space/scripts/scratch-dir.sh`; git worktrees live under `~/.worktrees/<repo>/<name>` via `diskm worktree-new`.
+For disposable jobs follow [Scratch](../scratch-space/SKILL.md) on the execution host. A failed or unsupported launch never authorizes a fallback.

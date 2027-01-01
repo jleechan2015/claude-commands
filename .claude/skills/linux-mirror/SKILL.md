@@ -93,6 +93,16 @@ If `$REMOTE_URL` is an HTTPS URL with an embedded credential (`https://<token>@h
 
 First run the [cross-machine-ssh-tier](../cross-machine-ssh-tier/SKILL.md) Tier 1→2 ladder with the configured peer alias, key and user. Resolve `SSH_ARGS`/`SSH_TARGET` before running the probe below, then retain that exact connection for step 4. An empty target selects Tier 3; it does not authorize dispatch yet. Publish and verify the branch in step 3 before sending any gateway handoff.
 
+Check [command support](../disk-magician/SKILL.md) on the target before
+publishing or dispatching. This workflow requires a managed agent session.
+If the task needs its own admitted builds, tests or workers, the release must
+also support nested admission. A release that returns `nested_parent_unverified`
+cannot run that workflow. Defer it or use a capable host. Never clear the
+managed-run marker, start an unleased child or use a predecessor.
+
+Choose a positive `MIRROR_BUDGET_BYTES` from measured target Scratch space
+and peak output for the session and all workers. Stop on refusal.
+
 For a resolved SSH target, complete an authenticated command roundtrip and obtain a contemporaneous CPU sample. Failure stops the caller before publication or dispatch even when its shell does not use `set -e`:
 
 ```bash
@@ -162,6 +172,7 @@ Follow existing push authority and branch ownership; a successful push alone is 
 Arguments are base64-encoded before crossing the wire. This isn't just a quoting nicety: `ssh host command args...` does not preserve argv separation — the remote login shell re-joins and re-tokenizes the command line, so an unencoded branch name containing a space silently shifts which value lands in `$1`/`$2`/`$3`, and one containing shell metacharacters (`;`, `` ` ``, `$()`, `&&`, `|` — all valid in a git branch name) executes arbitrary commands on the remote host. Base64 output contains none of those characters, so encoding closes both problems regardless of what the original value contains.
 
 ```bash
+[[ "$MIRROR_BUDGET_BYTES" =~ ^[1-9][0-9]*$ ]] || exit 75
 REL_PATH_B64=$(printf '%s' "$REL_PATH" | base64 | tr -d '\n')
 BRANCH_B64=$(printf '%s' "$BRANCH" | base64 | tr -d '\n')
 REMOTE_URL_B64=$(printf '%s' "$REMOTE_URL" | base64 | tr -d '\n')
@@ -174,7 +185,7 @@ MODEL_B64=$(printf 'x%s' "${target_model:-}" | base64 | tr -d '\n')
 EFFORT_B64=$(printf 'x%s' "${target_effort:-}" | base64 | tr -d '\n')
 INTENDED_SHA_B64=$(printf '%s' "$INTENDED_SHA" | base64 | tr -d '\n')
 
-ssh "${SSH_ARGS[@]}" "$SSH_TARGET" bash -s -- "$REL_PATH_B64" "$BRANCH_B64" "$REMOTE_URL_B64" "$CONTEXT_B64" "$AGENT_CLI_B64" "$CLAUDE_LAUNCHER_B64" "$INTENDED_SHA_B64" "$MODEL_B64" "$EFFORT_B64" << 'EOF'
+ssh "${SSH_ARGS[@]}" "$SSH_TARGET" bash -s -- "$REL_PATH_B64" "$BRANCH_B64" "$REMOTE_URL_B64" "$CONTEXT_B64" "$AGENT_CLI_B64" "$CLAUDE_LAUNCHER_B64" "$INTENDED_SHA_B64" "$MODEL_B64" "$EFFORT_B64" "$MIRROR_BUDGET_BYTES" << 'EOF'
 set -e
 REL_PATH=$(printf '%s' "$1" | base64 -d)
 BRANCH=$(printf '%s' "$2" | base64 -d)
@@ -189,13 +200,19 @@ AGENT_CLI=$(printf '%s' "$5" | base64 -d)
 CLAUDE_LAUNCHER=$(printf '%s' "$6" | base64 -d)
 INTENDED_SHA=$(printf '%s' "$7" | base64 -d)
 MODEL_ARG=$(printf '%s' "$8" | base64 -d)
-EFFORT_ARG=$(printf '%s' "$9" | base64 -d)
+EFFORT_ARG=$(printf '%s' "${9}" | base64 -d)
+MIRROR_BUDGET_BYTES=${10}
 case "$AGENT_CLI:$CLAUDE_LAUNCHER" in
   claude:claude|claude:claudewa|pi:not-applicable|codex:not-applicable|agy:not-applicable) ;;
   *) echo "FAILED:$REL_PATH — invalid CLI/profile selection; refusing mirror reuse" >&2; exit 75 ;;
 esac
 if [[ ! "$INTENDED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
   echo "FAILED:$REL_PATH — invalid intended source SHA" >&2
+  exit 75
+fi
+
+if [[ ! "$MIRROR_BUDGET_BYTES" =~ ^[1-9][0-9]*$ ]]; then
+  echo "FAILED:$REL_PATH — MIRROR_BUDGET_BYTES must be a positive integer" >&2
   exit 75
 fi
 
@@ -228,10 +245,8 @@ git() {
     -p TasksMax=256 -p OOMPolicy=kill "$GIT_BIN" "$@" 9>&-
 }
 
-# Scratch is the only mirror destination. `diskm scratch-dir` performs the
-# host-specific volume, availability, and admission checks. Keep the checkout
-# and the agent's generated output in separate paths. A resolver failure is
-# fatal; do not fall back to HOME or /tmp.
+# The resolver checks the mount and selects a directory. It does not admit jobs.
+# Never fall back to HOME or system temp.
 SCRATCH_ROOT="$(diskm scratch-dir 2>/dev/null)" || {
   echo "FAILED:$REL_PATH — canonical Scratch resolver failed; refusing HOME/tmp fallback" >&2
   exit 75
@@ -271,20 +286,12 @@ TARGET="$(diskm scratch-dir "$TARGET_SUBPATH" 2>/dev/null)" || {
 BRANCH_SAFE=$(printf '%s' "$BRANCH" | tr -c 'a-zA-Z0-9_-' '-')
 BRANCH_HASH=$(printf '%s' "$BRANCH" | cksum | cut -d' ' -f1)
 SESSION="mirror-${MIRROR_KEY}-${BRANCH_SAFE}-${BRANCH_HASH}"
-# Validate the canonical path and the original producer incarnation together.
-live_build_run() {
-  local run=$1 owner=$2
-  [[ "$run" == "$SCRATCH_ROOT"/runs/* && -d "$run" && "$(realpath -e -- "$run")" == "$run" ]] || return 1
-  local lease_json
-  lease_json=$(diskm scratch-lease "$run") || return 1
-  python3 -c '
-import json, sys
-data = json.load(sys.stdin)
-lease = data["lease"]
-valid = (data["finish"] is None and data["owner_process_state"] == "live"
-         and lease["kind"] == "build" and lease["filepath"] == sys.argv[1]
-         and lease["root"] == sys.argv[2] and lease["owner"]["pid"] == int(sys.argv[3]))
-sys.exit(0 if valid else 1)' "$run" "$SCRATCH_ROOT" "$owner" <<<"$lease_json"
+# Validate only the assigned Scratch path. The run command owns admission and
+# lease lifecycle; this mirror only records the OUTPUT_ROOT it receives.
+valid_output_root() {
+  local run=$1
+  [[ -n "$run" && -d "$run" && "$(realpath -e -- "$run")" == "$run" && "$run" == "$SCRATCH_ROOT"/* ]] || return 1
+  diskm volume verify-mount "$SCRATCH_ROOT" >/dev/null 2>&1
 }
 # Check an existing session before any clone, fetch, checkout, pull, or output
 # mkdir. A matching branch in another repository cannot reuse this repo-keyed
@@ -345,41 +352,37 @@ if tmux has-session -t "=$SESSION" 2>/dev/null; then
   PANE_PID=$(tmux display-message -p -t "$SESSION_ID:" '#{pane_pid}')
   [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-accepted-root 2>/dev/null || true)" = "$OUTPUT_ROOT" ] &&
   [ "$(tmux display-message -p -t "$SESSION_ID:" '#{pane_dead}')" = 0 ] &&
-    live_build_run "$OUTPUT_ROOT" "$PANE_PID" &&
+    valid_output_root "$OUTPUT_ROOT" &&
     [ "$(tmux show-option -qv -t "$SESSION_ID" @mirror-running-root)" = "$OUTPUT_ROOT" ] &&
     [ ! -e "$OUTPUT_ROOT/.mirror-closed" ] || {
-    echo "FAILED:$SESSION — session has no accepted live build lease" >&2
+    echo "FAILED:$SESSION — session has no accepted live run" >&2
     exit 75
   }
   echo "RESUMED:$SESSION:$TARGET:$OUTPUT_ROOT:$SESSION_HEAD"
   exit 0
 fi
 
-# The pane shell owns the lease through CLI exit. Only this static function
+# The managed run owns the reservation through CLI exit. Only this static function
 # becomes shell source. Caller settings and handoff text stay in argv.
 mirror_supervisor() {
 set -e
 SCRATCH_ROOT=$1 TARGET=$2 SESSION=$3 AGENT_CLI=$4 CLAUDE_LAUNCHER=$5
 MODEL_ARG=$6 EFFORT_ARG=$7 CONTEXT=$8
-OUTPUT_ROOT=$(diskm scratch-new "$TARGET" mirror-output --kind build --owner-pid "$$" </dev/null)
+OUTPUT_ROOT=${OUTPUT_ROOT:?diskm run did not assign OUTPUT_ROOT}
 export OUTPUT_ROOT
 finish_mirror() {
-  local rc=$? outcome=abandoned
-  # A retained supervisor is not a running CLI while its lease is finishing.
+  local rc=$?
+  # A retained supervisor is no longer running its CLI.
   if [ -n "${SESSION_ID:-}" ]; then
     if ! tmux set-option -t "$SESSION_ID" @mirror-running-root finished; then
       # Never leave a stale running option authoritative during slow finish.
       [ -d "$OUTPUT_ROOT/.mirror-closed" ] || mkdir -- "$OUTPUT_ROOT/.mirror-closed" || echo "Mirror close marker failed" >&2
     fi
   fi
-  if [ "$rc" = 0 ]; then outcome=completed; fi
-  if ! live_build_run "$OUTPUT_ROOT" "$$" || ! diskm scratch-finish "$OUTPUT_ROOT" "$outcome" >/dev/null; then
-    echo "Mirror lease finish failed" >&2
-  fi
   exit "$rc"
 }
-# An allocation result is not proof of ownership. Never finish a foreign run.
-live_build_run "$OUTPUT_ROOT" "$$" || exit 75
+# OUTPUT_ROOT comes from diskm run; its process lifetime owns the run.
+valid_output_root "$OUTPUT_ROOT" || exit 75
 trap finish_mirror EXIT
 # A child Bash reads BASH_ENV before its command. The host's BASH_ENV normally
 # sources ~/.bashrc, which resets the two output variables to Scratch/tmp.
@@ -458,8 +461,9 @@ tmux set-option -o -t "$SESSION_ID" @mirror-running-root "$OUTPUT_ROOT" || exit 
 [ ! -e "$OUTPUT_ROOT/.mirror-closed" ] || exit 75
 "${LAUNCH[@]}"
 }
-LAUNCH=(bash -c "$(declare -f live_build_run mirror_supervisor); mirror_supervisor \"\$@\"" mirror-supervisor
+LAUNCH=(bash -c "$(declare -f valid_output_root mirror_supervisor); mirror_supervisor \"\$@\"" mirror-supervisor
   "$SCRATCH_ROOT" "$TARGET" "$SESSION" "$AGENT_CLI" "$CLAUDE_LAUNCHER" "$MODEL_ARG" "$EFFORT_ARG" "$CONTEXT" "$$")
+LAUNCH=(env -u OUTPUT_ROOT diskm run --repo "$TARGET" --purpose mirror-output --kind build --budget-bytes "$MIRROR_BUDGET_BYTES" -- "${LAUNCH[@]}")
 
 if [ ! -e "$TARGET/.git" ]; then
   mkdir -p "$(dirname "$TARGET")"
@@ -550,7 +554,7 @@ else
 fi
   SESSION_ID=$(tmux display-message -p -t "=$SESSION:" '#{session_id}')
   [ -n "$SESSION_ID" ] || exit 75
-  # The pane publishes the run only after setup succeeds.
+  # The pane publishes `OUTPUT_ROOT` only after `diskm run` has assigned it.
   OUTPUT_ROOT=
   for _ in $(seq 1 200); do
     OUTPUT_ROOT=$(tmux show-option -qv -t "$SESSION_ID" @mirror-output-root || true)
@@ -559,8 +563,8 @@ fi
     sleep 0.05
   done
   PANE_PID=$(tmux display-message -p -t "$SESSION_ID:" '#{pane_pid}')
-  live_build_run "$OUTPUT_ROOT" "$PANE_PID" || {
-    echo "FAILED:$SESSION — supervisor did not publish a Scratch run" >&2
+  valid_output_root "$OUTPUT_ROOT" || {
+    echo "FAILED:$SESSION — run did not publish a valid OUTPUT_ROOT" >&2
     exit 75
   }
   cancel_pending_dispatch() {

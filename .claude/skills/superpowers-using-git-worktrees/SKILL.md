@@ -15,11 +15,11 @@ Git worktrees create isolated workspaces sharing the same repository, allowing w
 
 ## Location and safety
 
-Create worktrees with `diskm worktree-new` under the shared canonical root
-`~/.worktrees/<repo>/<name>`. The shared creator owns
-path selection and worktree registration. Do not select project-local paths,
-create a temporary worktree directory, edit `info/exclude`, or call raw
-`git worktree add`.
+When the installed Disk Magician CLI supports `worktree-new`, create worktrees
+with it under `~/.worktrees/<repo>/<name>` and verify the returned path and
+registration. Do not assume this command exists on independent releases. Do not
+select project-local paths, create a temporary worktree directory, edit
+`info/exclude`, or call raw `git worktree add` to bypass the shared creator. If creation is unsupported, reuse an existing authorized checkout or defer creation.
 
 Before creation, inspect the source checkout's branch and status. Preserve
 unrelated dirty files and uncommitted work; do not reset, stash, or clean them
@@ -31,7 +31,7 @@ branch, base commit, and clean status of the new checkout.
 ### 1. Create Worktree
 
 ```bash
-diskm worktree-new <repo-path> <branch> --base <base-ref> --name <name>
+diskm worktree-new "${repo:?}" "${branch:?}" --base "${base:?}" --name "${name:?}"  # only when supported
 ```
 
 The command prints the canonical worktree path. Change into that returned
@@ -69,7 +69,7 @@ Proceeding with <next authorized task action>
 
 | Situation | Action |
 |-----------|--------|
-| Need a worktree | Use `diskm worktree-new` under `~/.worktrees/<repo>/<name>` |
+| Need a worktree | Use `diskm worktree-new` under `~/.worktrees/<repo>/<name>` when supported |
 | Source checkout has unrelated dirty work | Preserve it and continue without resetting or cleaning |
 | Tests fail during baseline | Capture, classify, and investigate within scope |
 | Setup is needed | Follow the repository bootstrap and shared environment |
@@ -79,7 +79,7 @@ Proceeding with <next authorized task action>
 ### Bypassing the shared worktree creator
 
 - **Problem:** A hand-selected path or raw Git command can violate shared placement and registration rules.
-- **Fix:** Use `diskm worktree-new` and verify its returned path and branch.
+- **Fix:** When supported, use `diskm worktree-new` and verify its returned path and branch.
 
 ### Proceeding with failing tests
 
@@ -97,7 +97,7 @@ Proceeding with <next authorized task action>
 You: I'm using the using-git-worktrees skill to set up an isolated workspace.
 
 [Inspect the source checkout's branch and dirty status; preserve unrelated work]
-[Create with diskm worktree-new from the repository's configured base ref]
+[If supported, create with diskm worktree-new from the repository's configured base ref]
 [Verify the returned canonical path, branch, base commit, and clean new checkout]
 [Run the repository bootstrap if needed]
 [Run scoped baseline checks - 47 passing]
@@ -110,7 +110,7 @@ Proceeding with the authorized auth implementation
 ## Red Flags
 
 **Never:**
-- Bypass `diskm worktree-new` with a project-local path or raw `git worktree add`
+- When `diskm worktree-new` is supported, bypass it with a project-local path or raw `git worktree add`
 - Skip baseline test verification
 - Hide failing baseline checks or claim a clean baseline without evidence
 - Discard source-checkout work to make worktree creation succeed

@@ -33,7 +33,7 @@ claim depends on its worker or deployment behavior.
 - When the claim includes a streamed interaction, verify the run reaches the completion event required by that harness; do not require unrelated trace files for claims that do not exercise those paths.
 
 ### 3. Evidence packaging and checksums
-- Allocate a unique evidence run directory with `diskm scratch-new <repo-path> <purpose> --kind evidence` as specified in [Scratch Space](../scratch-space/SKILL.md); keep the selected evidence-class helper and metadata inside it.
+- Run evidence-producing commands through `diskm run --repo <repo-path> --purpose <purpose> --kind evidence --budget-bytes <bytes> -- <command>` and write outputs under the assigned `OUTPUT_ROOT`; keep the selected evidence-class helper and metadata inside it.
 - Verify the checksum mode required by the current `/es` or `/er` contract for that claim. Do not assert a universal bundle schema beyond that contract.
 
 ### 4. Bundle Archival and Git Registration
