@@ -6,9 +6,12 @@ description: "Strict test-first debugging for one reported bug: fresh behavioral
 # Red-green debug and fix
 
 Use this workflow for one reported bug, not for a new feature. Preserve the
-approved plan and project instructions. Read [tdd](../tdd/SKILL.md) for
-test-first planning and [4layer](../4layer/SKILL.md) for the project's ordered
-minimal-reproduction ladder; those companions own their detailed procedures.
+approved plan and project instructions. Always check for a repo-local companion
+at `<repo>/.claude/skills/redgreen/SKILL.md` and apply its project-specific
+fixtures, invariants, and gates alongside this general protocol. Read
+[tdd](../tdd/SKILL.md) for test-first planning and [4layer](../4layer/SKILL.md)
+for the project's ordered minimal-reproduction ladder; those companions own
+their detailed procedures.
 Use [root-cause-first](../root-cause-first/SKILL.md) before changing prompts,
 schemas, routing, or backend behavior. Run the phases in order and record the
 commands and evidence as you go.
