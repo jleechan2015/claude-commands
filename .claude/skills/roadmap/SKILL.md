@@ -85,8 +85,8 @@ Required structure, in this order:
    a UTC timestamp in that line. Immediately after it, add a named
    `### What changes for the user` section with a table:
    `| Work item | Before → after / user benefit | PR or bead | Status / stage | Done / remaining | Freshness (PT) | Execution proof |`.
-   Every row MUST include an exact `HH:MM:SS PT` freshness timestamp (e.g.
-   `10:19:53 PM PT` or `22:19:53 PT`) showing when that row's live state was
+   Every row MUST include an exact 12-hour `h:mm:ss AM/PM PT` freshness timestamp (e.g.
+   `10:19:53 PM PT`; never a 24-hour clock) showing when that row's live state was
    measured, and a clickable unlisted GitHub Gist URL containing the live
    execution proof (`git log`, `gh pr list`, live surface/test output captured at
    that timestamp; omit secrets/tokens). Repeat a PR’s actual stage when it
@@ -112,7 +112,8 @@ Required structure, in this order:
    narratives and receipts out of the top section; include them only in the final
    `Appendix — Merged work`.
 2. **Open / active PR ledger table**, one row per in-scope open or active PR:
-   `| PR | Title | Repo | Stage | State | Head | Δ (lines) | Next | Brief |`
+   `| PR | Title | Repo | Stage | State | Head | Δ (lines) | Next | Brief | Freshness (PT) | Execution proof |`
+   (Each row carries the same 12-hour `h:mm:ss AM/PM PT` freshness timestamp and clickable unlisted GitHub Gist execution proof URL as the TLDR table above.)
    - `PR` links to the full GitHub URL (number visible in the link text).
    - `Stage` = the explicit pr-lifecycle stage. Follow the manager's [Find the skills before inventing
      a workflow step](../pr-workflow-manager/SKILL.md#find-the-skills-before-inventing-a-workflow) to
