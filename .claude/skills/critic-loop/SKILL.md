@@ -12,6 +12,16 @@ Run a generic, evidence-backed adversarial review loop using independent subagen
 - A branch, feature, UI, API, or simulation change needs realistic end-user stress testing before opening a PR.
 - Static code checks alone are not enough and you want real tests, builds, metrics, or live renders verified by distinct user lenses.
 
+## Precedence: In-Repo First
+
+Always check for and follow any **in-repo version** of `critic-loop` (for example, `.claude/skills/critic-loop/SKILL.md` or `.agents/skills/critic-loop/SKILL.md`) and its repo-specific instructions before falling back to this global skill.
+
+## Real-Human-Player Fidelity
+
+- Critics MUST play like **real human players** when testing interactive products, UIs, or games: use real interactive player controls/UI where applicable, organic exploration, realistic pacing/misclicks/recovery, and independent isolated personas.
+- Never substitute scripted loopback API/HTTP calls or one sequential single-agent pass and call it "real player" testing.
+- If headless/scripted-only testing is all an environment allows, the critic verdict MUST explicitly label it as a **scripted/headless contract check, NOT real-human play** and list the unverified human/UI gaps.
+
 ## Read-only design and evidence reviews
 
 When called by `/sq` or `/ironclad` for these reviews, use three independent read-only critics with distinct user perspectives. At design time, inspect the saved spec, exit criteria, proof plan and pinned artifacts. At completion, run a separate panel against the actual evidence and implementation revision for each saved criterion. Design verdicts do not carry over. Require three approvals on the current inputs. If a critic is missing or proof is insufficient, report the affected phase incomplete.

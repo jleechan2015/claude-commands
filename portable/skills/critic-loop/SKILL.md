@@ -11,3 +11,7 @@ When called by `/sq` or `/ironclad` for these reviews, use three independent rea
 Return the verdicts and findings to the caller. These reviews stop here, without running product checks, editing, committing, pushing or invoking `/pr`.
 
 The owner resolves blockers and resubmits changed inputs within the caller’s limit or three rounds. Record each verdict against the phase, saved design hash and reviewed evidence. No tracker, cmux or additional Advice steps.
+
+Always check for and follow any **in-repo version** of `critic-loop` and its repo-specific instructions before falling back to this global skill.
+
+For interactive products, UIs, or games, critics MUST play like **real human players** (real interactive player controls/UI where applicable, organic exploration, realistic pacing/misclicks/recovery, and independent isolated personas)—never substituting scripted loopback API/HTTP calls or one sequential single-agent pass and calling it "real player" testing. If headless/scripted-only testing is all an environment allows, the critic verdict MUST explicitly label it as a **scripted/headless contract check, NOT real-human play** and list the unverified human/UI gaps.
