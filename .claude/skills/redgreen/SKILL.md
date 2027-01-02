@@ -6,9 +6,12 @@ description: "Strict test-first debugging for one reported bug: fresh behavioral
 # Red-green debug and fix
 
 Use this workflow for one reported bug, not for a new feature. Preserve the
-approved plan and project instructions. Read [tdd](../tdd/SKILL.md) for
-test-first planning and [4layer](../4layer/SKILL.md) for the project's ordered
-minimal-reproduction ladder; those companions own their detailed procedures.
+approved plan and project instructions. Always check for a repo-local companion
+at `<repo>/.claude/skills/redgreen/SKILL.md` and apply its project-specific
+fixtures, invariants, and gates alongside this general protocol. Read
+[tdd](../tdd/SKILL.md) for test-first planning and [4layer](../4layer/SKILL.md)
+for the project's ordered minimal-reproduction ladder; those companions own
+their detailed procedures.
 Use [root-cause-first](../root-cause-first/SKILL.md) before changing prompts,
 schemas, routing, or backend behavior. Run the phases in order and record the
 commands and evidence as you go.
@@ -25,7 +28,10 @@ commands and evidence as you go.
    failure is not RED.
 3. If no existing test catches the report, add or update one minimal
    public-interface test. Ground its assertion in the requirement or an
-   independent example; never weaken it or manufacture a failure.
+   independent example; never weaken it or manufacture a failure. When a bug
+   affects persisted state, migrations, upgrades, or rendered UI/layout,
+   reproduce RED against a realistic persisted/mid-lifecycle fixture or real
+   mounted UI boundary — not only an empty fresh-start fixture or mocked shell.
 4. Record the exact command, working directory, current git SHA, relevant
    environment/provider/model, timestamp, and concise failure signature/output.
 5. If neither the behavioral assertion failure nor the reported error signature
@@ -36,7 +42,10 @@ commands and evidence as you go.
 
 1. Trace the shared cause with the repository's existing helpers and owners,
    then implement only the smallest change that addresses the reproduced
-   behavior. Keep unrelated cleanup and refactoring out of this cycle.
+   behavior. When two views or callers disagree on the same decision, route both
+   through one authoritative owner rather than patching only one caller, and fix
+   the failure class rather than special-casing one input. Keep unrelated
+   cleanup and refactoring out of this cycle.
 2. Keep the test and expected values honest. Do not add a fallback, provider
    workaround, network retry, or extra model call to force GREEN.
 
@@ -47,8 +56,10 @@ commands and evidence as you go.
    demonstrating that the original failure is resolved; do not rewrite the
    expectation to obtain GREEN.
 2. Run the relevant regression checks selected by the repository's testing-layer
-   owner, plus the original scenario when it is distinct. Do not run an
-   unfiltered local suite when project policy assigns it elsewhere.
+   owner, plus the original scenario when it is distinct. When adding a new
+   structural, invariant, or layout gate test, verify it fails closed on a
+   deliberate violation before relying on it. Do not run an unfiltered local
+   suite when project policy assigns it elsewhere.
 3. Record each command, result, current SHA, working directory, and relevant
    environment. Distinguish passed, failed, skipped, unsupported, and not-run
    checks; do not claim broader coverage than the evidence supports.
